@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { dayKey } from '../lib/dates';
+import { DAY_MS, dayKey } from '../lib/dates';
 import { TimeZoneQuery } from '../schemas';
 import { avg, buildHeatmap, computeStreaks, pct, round1 } from '../services/stats';
 
@@ -113,6 +113,40 @@ export const getProgressDashboard = async (req: Request, res: Response) => {
       },
       revisionsDue,
       totalAttempts: attempts.length,
+    },
+  });
+};
+
+/**
+ * GET /dashboard/today?tz=Area/City
+ * Today's tally over the whole log: `solved` is the number of different
+ * problems solved or re-solved today.
+ */
+export const getTodayTally = async (req: Request, res: Response) => {
+  const { tz } = req.query as unknown as z.infer<typeof TimeZoneQuery>;
+  const userId = req.userId!;
+  const now = new Date();
+  const today = dayKey(now, tz);
+  // Any calendar day in any zone falls inside this window.
+  const since = new Date(now.getTime() - 2 * DAY_MS);
+
+  const [problems, attempts] = await Promise.all([
+    prisma.problem.findMany({ where: { userId, dateSolved: { gte: since } }, select: { id: true, dateSolved: true } }),
+    prisma.problemAttempt.findMany({
+      where: { problem: { userId }, attemptedAt: { gte: since } },
+      select: { problemId: true, attemptedAt: true },
+    }),
+  ]);
+  const fresh = new Set(problems.filter((p) => dayKey(p.dateSolved, tz) === today).map((p) => p.id));
+  const again = new Set(attempts.filter((a) => dayKey(a.attemptedAt, tz) === today).map((a) => a.problemId));
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      date: today,
+      solved: new Set([...fresh, ...again]).size,
+      newProblems: fresh.size,
+      reattempts: [...again].filter((id) => !fresh.has(id)).length,
     },
   });
 };

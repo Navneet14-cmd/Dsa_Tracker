@@ -10,6 +10,8 @@ $dirty = (& git status --porcelain --untracked-files=no)
 if ($dirty) { throw "There are local changes to tracked files. Commit or discard them first:`n$dirty" }
 Invoke-Native git @('pull', '--ff-only')
 
+Disable-OllamaProvider
+
 Write-Step 'Installing dependencies (npm ci)'
 # Stop the API first so Windows does not lock files inside node_modules (Prisma engine DLL).
 $null = Invoke-Capture $pm2 @('stop', $ApiName)  # not running yet is fine

@@ -11,7 +11,6 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location -LiteralPath $RepoRoot
 
 $ApiName = 'dsa-tracker-api'
-$OllamaPort = 11434
 
 function Write-Step([string]$Message) {
     Write-Host ''
@@ -86,41 +85,21 @@ function Set-EnvValue([string]$Key, [string]$Value) {
     [System.IO.File]::WriteAllLines($envFile, [string[]]$lines, $utf8NoBom)
 }
 
+# The server needs no AI. Older versions of setup.ps1 wrote AI_PROVIDER=ollama; switch that
+# to the built-in rules so nothing waits for a model that is no longer installed.
+function Disable-OllamaProvider {
+    if ((Get-EnvValue 'AI_PROVIDER') -eq 'ollama') {
+        Set-EnvValue 'AI_PROVIDER' 'rules'
+        Write-Host '    AI_PROVIDER changed from ollama to rules (no AI needed).'
+    }
+}
+
 function Get-Pm2 {
     $cmd = Get-Command pm2 -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     $candidate = Join-Path $env:APPDATA 'npm\pm2.cmd'
     if (Test-Path -LiteralPath $candidate) { return $candidate }
     throw 'pm2 was not found. Install it with: npm install -g pm2'
-}
-
-# Full path to ollama.exe, or $null when Ollama is not installed. Also works in a
-# PowerShell window opened before Ollama was installed (PATH not refreshed yet).
-function Get-OllamaExe {
-    $cmd = Get-Command ollama -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'),
-        (Join-Path $env:ProgramFiles 'Ollama\ollama.exe')
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path -LiteralPath $c) { return $c }
-    }
-    return $null
-}
-
-# Installed RAM in GiB (rounded to one decimal).
-function Get-RamGiB {
-    $bytes = (Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory
-    return [math]::Round($bytes / 1GB, 1)
-}
-
-# qwen2.5:7b needs about 16 GB of RAM; smaller machines get qwen2.5:3b.
-# Windows reports a little less than the installed amount (hardware-reserved memory,
-# integrated graphics), so a "16 GB" laptop shows ~15.4-15.9 GiB: the cut-off is 15 GiB.
-function Get-RecommendedOllamaModel {
-    if ((Get-RamGiB) -ge 15) { return 'qwen2.5:7b' }
-    return 'qwen2.5:3b'
 }
 
 function Test-PortOpen([int]$Port) {
@@ -143,21 +122,6 @@ function Wait-Port([int]$Port, [int]$Seconds) {
         Start-Sleep -Seconds 2
     }
     return (Test-PortOpen $Port)
-}
-
-# Names of installed Ollama models, from the local API. Empty when unreachable.
-function Get-OllamaModels {
-    try {
-        $tags = Invoke-RestMethod -Uri "http://localhost:$OllamaPort/api/tags" -TimeoutSec 5
-        return @($tags.models | ForEach-Object { $_.name })
-    } catch {
-        return @()
-    }
-}
-
-function Test-OllamaModelInstalled([string]$Model) {
-    $names = Get-OllamaModels
-    return (($names -contains $Model) -or ($names -contains "${Model}:latest"))
 }
 
 function Get-ApiPort {

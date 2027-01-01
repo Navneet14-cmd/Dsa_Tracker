@@ -83,3 +83,16 @@ describe('GET /dashboard/patterns', () => {
     expect(bfs).toMatchObject({ solvedCount: 1, avgConfidence: 4, solvedAlonePct: 0 });
   });
 });
+
+describe('GET /dashboard/today', () => {
+  it('counts different problems solved today, including re-attempts, whatever the log size', async () => {
+    const u = await registerUser();
+    const old = await createProblem(u, { dateSolved: daysFromNow(-5) });
+    for (let i = 0; i < 12; i++) await createProblem(u); // more than one page of the list
+    const attempt = { timeTakenMins: 5, solvedAlone: true, confidence: 3 };
+    await request(app).post(`/problems/${old.id}/attempts`).set(u.auth).send(attempt);
+    await request(app).post(`/problems/${old.id}/attempts`).set(u.auth).send(attempt);
+    const res = await request(app).get('/dashboard/today').query({ tz: 'Asia/Kolkata' }).set(u.auth);
+    expect(res.body.data).toMatchObject({ solved: 13, newProblems: 12, reattempts: 1 });
+  });
+});

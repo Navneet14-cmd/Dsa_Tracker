@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useMemo } from 'react';
 import { 
   View, 
   Text, 
@@ -7,72 +7,31 @@ import {
   ActivityIndicator, 
   RefreshControl 
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
-import { api } from '../services/api';
+import { useApiData } from '../hooks/useApiData';
+import { ErrorState, StaleBanner } from '../components/ui';
 import { theme } from '../config/theme';
 
-const BASKLINE_MASTERY_TARGET = 5;
+const BASELINE_MASTERY_TARGET = 5;
 
 export default function PatternsScreen() {
-  const [groupedPatterns, setGroupedPatterns] = useState<{ [topicName: string]: any[] }>({});
-  const [sortedTopicNames, setSortedTopicNames] = useState<string[]>([]);
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const dashboard = useApiData<{ data: { patterns: any[] } }>('/dashboard/patterns');
 
-  const fetchPatternsDashboard = async (showLoadingIndicator = false) => {
-    try {
-      if (showLoadingIndicator) setIsInitialLoading(true);
-      const response = await api.get('/dashboard/patterns');
-      const rawPatterns = response.data.data.patterns || [];
-
-      // Group patterns by topic
-      const grouped: { [topicName: string]: any[] } = {};
-      rawPatterns.forEach((p: any) => {
-        if (p.topics && p.topics.length > 0) {
-          p.topics.forEach((t: any) => {
-            const name = t.topicName;
-            if (!grouped[name]) grouped[name] = [];
-            // Duplicate pattern card under each topic it belongs to (deliberate design)
-            grouped[name].push(p);
-          });
-        } else {
-          const uncategorized = 'General Patterns';
-          if (!grouped[uncategorized]) grouped[uncategorized] = [];
-          grouped[uncategorized].push(p);
-        }
-      });
-
-      // Sort patterns alphabetically within each topic group
-      Object.keys(grouped).forEach((topicName) => {
-        grouped[topicName].sort((a, b) => a.patternName.localeCompare(b.patternName));
-      });
-
-      // Sort topic names alphabetically
-      const sortedTopics = Object.keys(grouped).sort();
-
-      setGroupedPatterns(grouped);
-      setSortedTopicNames(sortedTopics);
-    } catch (error) {
-      console.error('[Fetch Patterns Dashboard Error]:', error);
-    } finally {
-      setIsInitialLoading(false);
-      setIsRefreshing(false);
+  const { groupedPatterns, sortedTopicNames } = useMemo(() => {
+    const grouped: { [topicName: string]: any[] } = {};
+    for (const p of dashboard.data?.data.patterns ?? []) {
+      const names: string[] = p.topics?.length ? p.topics.map((t: any) => t.topicName) : ['General Patterns'];
+      // A pattern is listed under each topic it belongs to (deliberate design)
+      for (const name of names) (grouped[name] ??= []).push(p);
     }
-  };
+    for (const list of Object.values(grouped)) list.sort((a, b) => a.patternName.localeCompare(b.patternName));
+    return { groupedPatterns: grouped, sortedTopicNames: Object.keys(grouped).sort() };
+  }, [dashboard.data]);
 
-  // Fetch when screen gains focus
-  useFocusEffect(
-    useCallback(() => {
-      fetchPatternsDashboard(isInitialLoading);
-    }, [])
-  );
+  if (!dashboard.data && dashboard.error) {
+    return <ErrorState error={dashboard.error} onRetry={dashboard.refresh} />;
+  }
 
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    fetchPatternsDashboard(false);
-  };
-
-  if (isInitialLoading) {
+  if (!dashboard.data) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -86,17 +45,18 @@ export default function PatternsScreen() {
         contentContainerStyle={styles.scrollContainer}
         refreshControl={
           <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
+            refreshing={dashboard.refreshing}
+            onRefresh={dashboard.refresh}
             colors={[theme.colors.primary]}
             tintColor={theme.colors.primary}
           />
         }
       >
+        <StaleBanner error={dashboard.error} savedAt={dashboard.savedAt} onRetry={dashboard.refresh} />
         <View style={styles.headerInfo}>
           <Text style={styles.dashboardTitle}>Patterns Coverage</Text>
           <Text style={styles.dashboardSubtitle}>
-            Reinforce key techniques. Mastery benchmark is set to {BASKLINE_MASTERY_TARGET} solved problems per pattern.
+            Reinforce key techniques. Mastery benchmark is set to {BASELINE_MASTERY_TARGET} solved problems per pattern.
           </Text>
         </View>
 
@@ -119,7 +79,7 @@ export default function PatternsScreen() {
 
                   const renderPatternTally = (solvedCount: number) => {
                     const boxes = [];
-                    for (let i = 0; i < BASKLINE_MASTERY_TARGET; i++) {
+                    for (let i = 0; i < BASELINE_MASTERY_TARGET; i++) {
                       boxes.push(
                         <View 
                           key={i} 
@@ -141,7 +101,7 @@ export default function PatternsScreen() {
                       <View style={styles.topicRowTop}>
                         <Text style={styles.topicName}>{pattern.patternName}</Text>
                         <Text style={styles.ratioText}>
-                          {solved} / {BASKLINE_MASTERY_TARGET}
+                          {solved} / {BASELINE_MASTERY_TARGET}
                         </Text>
                       </View>
 

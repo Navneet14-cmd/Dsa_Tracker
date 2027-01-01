@@ -1,8 +1,7 @@
 <#
 .SYNOPSIS
   Run at system startup by the "DSA Tracker API" scheduled task (see install-startup-task.ps1).
-  Waits for Postgres (and for Ollama when AI_PROVIDER=ollama), then resurrects the saved pm2
-  process list. Ollama itself is started by the separate "DSA Tracker Ollama" task.
+  Waits for Postgres, then resurrects the saved pm2 process list.
 #>
 . "$PSScriptRoot\common.ps1"
 $logDir = Join-Path $RepoRoot 'logs'
@@ -20,16 +19,6 @@ try {
         Write-Host "Postgres on port ${dbPort}: up"
     } else {
         Write-Warning "Postgres on port ${dbPort} is not up yet; pm2 keeps restarting the API until it is."
-    }
-
-    # Ollama: not required (the API falls back to rules), but starting after it avoids a
-    # first request that falls back while the server is still coming up.
-    if ((Get-EnvValue 'AI_PROVIDER') -eq 'ollama') {
-        if (Wait-Port $OllamaPort 90) {
-            Write-Host "Ollama on port ${OllamaPort}: up"
-        } else {
-            Write-Warning "Ollama is not up after 90s; starting the API anyway (AI falls back to rules)."
-        }
     }
 
     $pm2 = Get-Pm2

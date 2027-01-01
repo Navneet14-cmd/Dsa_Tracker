@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { 
   View, 
   Text, 
@@ -11,118 +11,111 @@ import {
   RefreshControl
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { api } from '../services/api';
+import { deviceTimeZone } from '../services/api';
+import { errorMessage, getWithCache } from '../lib/cache';
+import { useApiData } from '../hooks/useApiData';
 import { useAuthStore } from '../store/useAuthStore';
+import { ErrorState, StaleBanner, formatDay } from '../components/ui';
 import { theme } from '../config/theme';
+
+const PAGE_SIZE = 10;
 
 export default function LogListScreen({ navigation }: any) {
   const [problems, setProblems] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [search, setSearch] = useState(''); // debounced searchQuery
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
   const [selectedPatternId, setSelectedPatternId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<string | null>(null);
 
-  // Pagination states
-  const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
 
   // Cached taxonomies from Zustand (split selectors for reference stability)
   const topics = useAuthStore((state) => state.topics);
   const patterns = useAuthStore((state) => state.patterns);
 
-  const isFirstFocus = useRef(true);
+  // Counted by the server over the whole log, so filters and paging can't change it.
+  const today = useApiData<{ data: { solved: number; newProblems: number; reattempts: number } }>('/dashboard/today', {
+    tz: deviceTimeZone(),
+  });
 
-  const fetchProblems = async (pageIndex: number, shouldReset = false) => {
-    try {
-      if (shouldReset) {
-        if (pageIndex === 1 && !isRefreshing) setIsInitialLoading(true);
-      } else {
-        setIsLoadingMore(true);
-      }
-
-      const params: any = {
-        page: pageIndex,
-        limit: 10,
-      };
-
-      if (selectedTopicId) params.topicId = selectedTopicId;
-      if (selectedPatternId) params.patternId = selectedPatternId;
-      if (selectedDifficulty) params.difficulty = selectedDifficulty;
-      if (searchQuery.trim()) params.search = searchQuery.trim();
-
-      const response = await api.get('/problems', { params });
-      const fetchedProblems = response.data.problems || [];
-
-      if (shouldReset) {
-        setProblems(fetchedProblems);
-      } else {
-        setProblems((prev) => [...prev, ...fetchedProblems]);
-      }
-
-      setHasMore(fetchedProblems.length === 10);
-    } catch (error) {
-      console.error('[Fetch Problems Error]:', error);
-    } finally {
-      setIsInitialLoading(false);
-      setIsRefreshing(false);
-      setIsLoadingMore(false);
-    }
-  };
-
-  // Re-fetch when screen gains focus (skip first mount to prevent duplicate fetch)
-  useFocusEffect(
-    useCallback(() => {
-      if (isFirstFocus.current) {
-        isFirstFocus.current = false;
-        return;
-      }
-      setPage(1);
-      setHasMore(true);
-      fetchProblems(1, true);
-    }, [])
+  const filters = useMemo(
+    () => ({
+      topicId: selectedTopicId ?? undefined,
+      patternId: selectedPatternId ?? undefined,
+      difficulty: selectedDifficulty ?? undefined,
+      search: search || undefined,
+    }),
+    [selectedTopicId, selectedPatternId, selectedDifficulty, search]
   );
 
-  // Immediate fetch when filters change
-  useEffect(() => {
-    setPage(1);
-    setHasMore(true);
-    fetchProblems(1, true);
-  }, [selectedTopicId, selectedPatternId, selectedDifficulty]);
+  const page = useRef(1);
+  const requestId = useRef(0);
 
-  // Debounced search trigger
-  useEffect(() => {
-    const delayDebounceFn = setTimeout(() => {
-      setPage(1);
-      setHasMore(true);
-      fetchProblems(1, true);
-    }, 400);
+  const fetchPage = useCallback(
+    async (pageIndex: number) => {
+      const id = ++requestId.current; // a newer request (filter change, refresh) wins
+      if (pageIndex > 1) setIsLoadingMore(true);
+      try {
+        const res = await getWithCache<any>(
+          '/problems',
+          { page: pageIndex, limit: PAGE_SIZE, ...filters },
+          { save: !filters.search }
+        );
+        if (id !== requestId.current) return;
+        const fetched = res.data.problems || [];
+        page.current = pageIndex;
+        setProblems((prev) => (pageIndex === 1 ? fetched : [...prev, ...fetched]));
+        setHasMore(pageIndex < (res.data.pagination?.totalPages ?? 0));
+        setError(res.error);
+        setSavedAt(res.savedAt);
+      } catch (err) {
+        if (id !== requestId.current) return;
+        if (pageIndex === 1) setProblems([]);
+        setSavedAt(null);
+        setError(errorMessage(err));
+      } finally {
+        if (id === requestId.current) {
+          setIsInitialLoading(false);
+          setIsRefreshing(false);
+          setIsLoadingMore(false);
+        }
+      }
+    },
+    [filters]
+  );
 
-    return () => clearTimeout(delayDebounceFn);
+  // Runs on focus and again whenever the filters change, always with the
+  // filters currently on screen.
+  useFocusEffect(
+    useCallback(() => {
+      fetchPage(1);
+    }, [fetchPage])
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchQuery.trim()), 400);
+    return () => clearTimeout(timer);
   }, [searchQuery]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
-    setPage(1);
-    setHasMore(true);
-    fetchProblems(1, true);
+    today.reload();
+    fetchPage(1);
   };
 
   const handleLoadMore = () => {
-    if (isLoadingMore || !hasMore || isRefreshing) return;
-    const nextPage = page + 1;
-    setPage(nextPage);
-    fetchProblems(nextPage, false);
+    if (isLoadingMore || !hasMore || isRefreshing || error) return;
+    fetchPage(page.current + 1);
   };
 
   const renderProblemItem = ({ item }: { item: any }) => {
-    const date = new Date(item.dateSolved).toLocaleDateString(undefined, {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
+    const date = formatDay(item.dateSolved);
 
     const diffColor = {
       EASY: theme.colors.success,
@@ -136,7 +129,7 @@ export default function LogListScreen({ navigation }: any) {
         onPress={() => navigation.navigate('LogForm', { problem: item })}
       >
         <View style={styles.cardHeader}>
-          <Text style={styles.leetcodeNumber}>ENTRY_REF: #{String(item.leetcodeNumber).padStart(3, '0')}</Text>
+          <Text style={styles.leetcodeNumber}>ENTRY_REF: {item.leetcodeNumber ? `#${String(item.leetcodeNumber).padStart(3, '0')}` : 'TUF'}</Text>
           {item.confidence && (
             <Text style={styles.confidenceText}>CONFIDENCE: {item.confidence}/5</Text>
           )}
@@ -169,17 +162,8 @@ export default function LogListScreen({ navigation }: any) {
   };
 
   const renderSessionTally = () => {
-    const today = new Date();
-    const solvedCount = problems.filter((p) => {
-      if (!p.dateSolved) return false;
-      const d = new Date(p.dateSolved);
-      return d.getDate() === today.getDate() &&
-             d.getMonth() === today.getMonth() &&
-             d.getFullYear() === today.getFullYear();
-    }).length;
-
-    const target = 10;
-    const progressPercent = Math.min(100, Math.round((solvedCount / target) * 100));
+    const tally = today.data?.data;
+    const solvedCount = tally?.solved ?? 0;
 
     const renderGroup = (startIndex: number) => {
       const boxes = [];
@@ -222,15 +206,15 @@ export default function LogListScreen({ navigation }: any) {
 
     return (
       <View style={styles.sessionTallyCard}>
-        <Text style={styles.sessionTallyTitle}>Session Tally</Text>
+        <Text style={styles.sessionTallyTitle}>Today's Tally</Text>
         <View style={styles.sessionTallyRow}>
           <View style={styles.tallyGroupsRow}>
             {renderGroup(0)}
             {renderGroup(5)}
           </View>
           <View style={styles.tallyMetrics}>
-            <Text style={styles.tallyTargetText}>PRACTICE_TARGET: {solvedCount}/{target}/DAY</Text>
-            <Text style={styles.tallyProgressText}>TOTAL_PROGRESS: {progressPercent}%</Text>
+            <Text style={styles.tallyTargetText}>SOLVED_TODAY: {tally ? solvedCount : '--'}</Text>
+            <Text style={styles.tallyProgressText}>NEW: {tally?.newProblems ?? '--'} · AGAIN: {tally?.reattempts ?? '--'}</Text>
           </View>
         </View>
       </View>
@@ -346,10 +330,17 @@ export default function LogListScreen({ navigation }: any) {
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.3}
           ListFooterComponent={renderFooter}
+          ListHeaderComponent={
+            problems.length > 0 ? <StaleBanner error={error} savedAt={savedAt} onRetry={handleRefresh} /> : undefined
+          }
           ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>No matching problem logs found.</Text>
-            </View>
+            error ? (
+              <ErrorState error={error} onRetry={handleRefresh} />
+            ) : (
+              <View style={styles.emptyContainer}>
+                <Text style={styles.emptyText}>No matching problem logs found.</Text>
+              </View>
+            )
           }
         />
       )}

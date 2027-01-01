@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
+import { Alert, View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -9,11 +9,11 @@ import { theme } from '../config/theme';
 // Import Screens
 import LoginScreen from '../screens/LoginScreen';
 import RegisterScreen from '../screens/RegisterScreen';
-import LogScreen from '../screens/LogScreen';
+import LogListScreen from '../screens/LogListScreen';
+import LogFormScreen from '../screens/LogFormScreen';
 import ProgressScreen from '../screens/ProgressScreen';
 import PatternsScreen from '../screens/PatternsScreen';
 import RevisionScreen from '../screens/RevisionScreen';
-import AIScreen from '../screens/AIScreen';
 
 // Navigators
 const Stack = createNativeStackNavigator();
@@ -35,9 +35,9 @@ function AuthNavigator() {
 }
 
 // Custom Bottom Tab Bar aligned with Ledger Design System
-function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+function CustomTabBar({ state, descriptors, navigation, insets }: BottomTabBarProps) {
   return (
-    <View style={styles.tabBarContainer}>
+    <View style={[styles.tabBarContainer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
       {state.routes.map((route, index) => {
         const { options } = descriptors[route.key];
         const label =
@@ -67,7 +67,6 @@ function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
         else if (route.name === 'Progress') iconName = 'edit-note';
         else if (route.name === 'Patterns') iconName = 'analytics';
         else if (route.name === 'Revision') iconName = 'history';
-        else if (route.name === 'AI') iconName = 'auto-awesome';
 
         return (
           <TouchableOpacity
@@ -96,6 +95,26 @@ function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   );
 }
 
+function LogoutButton() {
+  const clearAuth = useAuthStore((state) => state.clearAuth);
+  return (
+    <TouchableOpacity
+      onPress={() =>
+        Alert.alert('Log out', 'Log out of this phone?', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Log out', style: 'destructive', onPress: () => clearAuth() },
+        ])
+      }
+      accessibilityRole="button"
+      accessibilityLabel="Log out"
+      hitSlop={12}
+      style={{ paddingHorizontal: theme.spacing.lg }}
+    >
+      <MaterialIcons name="logout" size={22} color={theme.colors.primary} />
+    </TouchableOpacity>
+  );
+}
+
 // App Tab Dashboard Navigation Flow
 function AppTabNavigator() {
   return (
@@ -115,14 +134,40 @@ function AppTabNavigator() {
           fontWeight: theme.typography.fontWeights.bold,
           fontSize: theme.typography.fontSizes.xl,
         },
+        headerRight: () => <LogoutButton />,
       }}
     >
-      <Tab.Screen name="Log" component={LogScreen} options={{ title: 'Ledger' }} />
+      <Tab.Screen name="Log" component={LogListScreen} options={{ title: 'Ledger' }} />
       <Tab.Screen name="Progress" component={ProgressScreen} options={{ title: 'Practice' }} />
       <Tab.Screen name="Patterns" component={PatternsScreen} options={{ title: 'Stats' }} />
       <Tab.Screen name="Revision" component={RevisionScreen} options={{ title: 'Review' }} />
-      <Tab.Screen name="AI" component={AIScreen} options={{ title: 'AI Assist' }} />
     </Tab.Navigator>
+  );
+}
+
+// Tabs plus the screens that open on top of them
+function AppNavigator() {
+  return (
+    <Stack.Navigator
+      screenOptions={{
+        headerStyle: { backgroundColor: theme.colors.background },
+        headerShadowVisible: false,
+        headerTintColor: theme.colors.text,
+        headerTitleStyle: {
+          fontFamily: theme.fonts.display,
+          fontWeight: theme.typography.fontWeights.bold,
+          fontSize: theme.typography.fontSizes.xl,
+        },
+        contentStyle: { backgroundColor: theme.colors.background },
+      }}
+    >
+      <Stack.Screen name="Tabs" component={AppTabNavigator} options={{ headerShown: false }} />
+      <Stack.Screen
+        name="LogForm"
+        component={LogFormScreen}
+        options={({ route }: any) => ({ title: route.params?.problem ? 'Edit Problem' : 'Log New Problem' })}
+      />
+    </Stack.Navigator>
   );
 }
 
@@ -141,7 +186,7 @@ export default function RootNavigator() {
   }
 
   // Switch navigation hierarchy based on token availability
-  return token ? <AppTabNavigator /> : <AuthNavigator />;
+  return token ? <AppNavigator /> : <AuthNavigator />;
 }
 
 const styles = StyleSheet.create({
@@ -156,7 +201,6 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
-    paddingBottom: 24,
     paddingTop: 0,
   },
   tabButton: {

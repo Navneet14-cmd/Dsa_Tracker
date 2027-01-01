@@ -26,7 +26,9 @@
       "expo-secure-store",
       "@react-native-community/datetimepicker",
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      "expo-build-properties",
+      "expo-background-task"
     ]
   }
 }

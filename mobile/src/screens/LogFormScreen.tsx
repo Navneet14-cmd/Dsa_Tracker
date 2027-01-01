@@ -8,14 +8,12 @@ import {
   ScrollView, 
   Switch, 
   ActivityIndicator, 
-  Alert,
-  Modal
+  Alert
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { api, AI_REQUEST_TIMEOUT_MS } from '../services/api';
+import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { theme } from '../config/theme';
-import SourceBadge from '../components/SourceBadge';
 import ProblemHistory from '../components/ProblemHistory';
 
 const formatDays = (d: number) => `${d} ${d === 1 ? 'day' : 'days'}`;
@@ -44,11 +42,6 @@ export default function LogFormScreen({ route, navigation }: any) {
   // Status states
   const [isLoading, setIsLoading] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
-
-  // AI Modal States
-  const [isAIModalVisible, setIsAIModalVisible] = useState(false);
-  const [isAILoading, setIsAILoading] = useState(false);
-  const [aiData, setAiData] = useState<any>(null);
 
   // Pre-populate fields in Edit Mode
   useEffect(() => {
@@ -138,33 +131,9 @@ export default function LogFormScreen({ route, navigation }: any) {
         ]);
       } else {
         // Create Mode: POST /problems
-        const createResponse = await api.post('/problems', payload);
-        const createdId = createResponse.data.problem.id;
-
-        // Immediately trigger AI recommendations modal loading state
-        setIsAILoading(true);
-        setIsAIModalVisible(true);
+        await api.post('/problems', payload);
         setIsLoading(false);
-
-        try {
-          const aiResponse = await api.post(
-            '/ai/recommend',
-            { problemId: createdId },
-            { timeout: AI_REQUEST_TIMEOUT_MS }
-          );
-          setAiData(aiResponse.data);
-          setIsAILoading(false);
-        } catch (aiError) {
-          console.error('[AI Recommendation Load Failure]:', aiError);
-          setIsAIModalVisible(false);
-          setIsAILoading(false);
-          // Decoupled: inform user but return to list anyway since problem is saved
-          Alert.alert(
-            'Problem Saved',
-            'Your problem has been logged successfully, but AI recommendations are currently unavailable. Please try again later.',
-            [{ text: 'Got it', onPress: () => navigation.goBack() }]
-          );
-        }
+        navigation.goBack();
       }
     } catch (error: any) {
       setIsLoading(false);
@@ -468,52 +437,6 @@ export default function LogFormScreen({ route, navigation }: any) {
           </TouchableOpacity>
         )}
       </ScrollView>
-
-      {/* AI Recommendation Modal Overlay */}
-      <Modal
-        visible={isAIModalVisible}
-        transparent={true}
-        animationType="slide"
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            {isAILoading ? (
-              <View style={styles.modalLoadingContainer}>
-                <ActivityIndicator size="large" color={theme.colors.primary} />
-                <Text style={styles.modalLoadingText}>Finding your next problems...</Text>
-              </View>
-            ) : (
-              <ScrollView contentContainerStyle={styles.modalScrollContainer}>
-                <Text style={styles.modalTitle}>AI Recommendations</Text>
-                <SourceBadge source={aiData?.source} fallbackFrom={aiData?.fallbackFrom} />
-                
-                {aiData?.overallReason && (
-                  <Text style={styles.overallReasonText}>{aiData.overallReason}</Text>
-                )}
-
-                <Text style={styles.sectionHeading}>Up Next Suggestions:</Text>
-                
-                {aiData?.recommendations?.map((rec: any, idx: number) => (
-                  <View key={idx} style={styles.recCard}>
-                    <Text style={styles.recProblemTitle}>#{rec.number} - {rec.title}</Text>
-                    <Text style={styles.recReasonText}>{rec.reason}</Text>
-                  </View>
-                ))}
-
-                <TouchableOpacity 
-                  style={styles.closeModalButton}
-                  onPress={() => {
-                    setIsAIModalVisible(false);
-                    navigation.goBack();
-                  }}
-                >
-                  <Text style={styles.closeModalText}>Got it!</Text>
-                </TouchableOpacity>
-              </ScrollView>
-            )}
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -723,103 +646,4 @@ const styles = StyleSheet.create({
   },
 
   // Modal styling
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(73, 71, 64, 0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.xl,
-  },
-  modalContent: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.borderRadius.md,
-    width: '100%',
-    maxHeight: '85%',
-    borderWidth: 2,
-    borderColor: theme.colors.border,
-    overflow: 'hidden',
-  },
-  modalLoadingContainer: {
-    padding: theme.spacing.xxl,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalLoadingText: {
-    color: theme.colors.textSecondary,
-    fontFamily: theme.fonts.sans,
-    marginTop: theme.spacing.lg,
-    fontSize: theme.typography.fontSizes.sm,
-    textAlign: 'center',
-  },
-  modalScrollContainer: {
-    padding: theme.spacing.xl,
-  },
-  modalTitle: {
-    color: theme.colors.text,
-    fontFamily: theme.fonts.display,
-    fontStyle: 'italic',
-    fontSize: theme.typography.fontSizes.xxl,
-    fontWeight: theme.typography.fontWeights.bold,
-    textAlign: 'center',
-    marginBottom: theme.spacing.md,
-  },
-  overallReasonText: {
-    color: theme.colors.textSecondary,
-    fontFamily: theme.fonts.sans,
-    fontSize: theme.typography.fontSizes.sm,
-    lineHeight: 20,
-    marginBottom: theme.spacing.lg,
-    textAlign: 'center',
-    backgroundColor: theme.colors.surfaceSecondary,
-    padding: theme.spacing.md,
-    borderRadius: theme.borderRadius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  sectionHeading: {
-    color: theme.colors.primaryLight,
-    fontFamily: theme.fonts.sans,
-    fontWeight: theme.typography.fontWeights.bold,
-    fontSize: theme.typography.fontSizes.sm,
-    marginBottom: theme.spacing.md,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  recCard: {
-    backgroundColor: theme.colors.surfaceSecondary,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing.md,
-    marginBottom: theme.spacing.md,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: theme.colors.border,
-  },
-  recProblemTitle: {
-    color: theme.colors.text,
-    fontFamily: theme.fonts.sans,
-    fontWeight: theme.typography.fontWeights.bold,
-    fontSize: theme.typography.fontSizes.sm,
-    marginBottom: 4,
-  },
-  recReasonText: {
-    color: theme.colors.textSecondary,
-    fontFamily: theme.fonts.sans,
-    fontSize: theme.typography.fontSizes.xs,
-    lineHeight: 16,
-  },
-  closeModalButton: {
-    backgroundColor: theme.colors.primary,
-    padding: theme.spacing.md,
-    borderRadius: theme.borderRadius.sm,
-    alignItems: 'center',
-    marginTop: theme.spacing.lg,
-  },
-  closeModalText: {
-    color: '#ffffff',
-    fontFamily: theme.fonts.mono,
-    fontWeight: theme.typography.fontWeights.bold,
-    fontSize: theme.typography.fontSizes.xs,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
 });

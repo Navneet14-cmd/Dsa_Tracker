@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { 
   View, 
   Text, 
@@ -11,25 +11,19 @@ import {
   TextInput,
   Alert
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
 import { api, deviceTimeZone } from '../services/api';
+import { useApiData } from '../hooks/useApiData';
+import { ErrorState, StaleBanner } from '../components/ui';
 import { theme } from '../config/theme';
 import ActivityCard, { HeatmapDay, Streak } from '../components/ActivityCard';
 
 export default function ProgressScreen() {
-  const [topics, setTopics] = useState<any[]>([]);
-  const [difficultyStats, setDifficultyStats] = useState({
-    easy: 0,
-    medium: 0,
-    hard: 0,
-    total: 0,
-  });
-
-  const [streak, setStreak] = useState<Streak | undefined>(undefined);
-  const [heatmap, setHeatmap] = useState<HeatmapDay[]>([]);
-
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const dashboard = useApiData<{ data: any }>('/dashboard/progress', { tz: deviceTimeZone() });
+  const progress = dashboard.data?.data;
+  const topics: any[] = progress?.topics ?? [];
+  const difficultyStats = progress?.difficultyStats ?? { easy: 0, medium: 0, hard: 0, total: 0 };
+  const streak: Streak | undefined = progress?.streak;
+  const heatmap: HeatmapDay[] = progress?.heatmap ?? [];
 
   // Goal Modal states
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
@@ -37,36 +31,6 @@ export default function ProgressScreen() {
   const [goalInput, setGoalInput] = useState('');
   const [isSavingGoal, setIsSavingGoal] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
-
-  const fetchDashboard = async (showLoadingIndicator = false) => {
-    try {
-      if (showLoadingIndicator) setIsInitialLoading(true);
-      const response = await api.get('/dashboard/progress', { params: { tz: deviceTimeZone() } });
-      const { topics: topicsData, difficultyStats: diffData } = response.data.data;
-      
-      setTopics(topicsData || []);
-      setDifficultyStats(diffData || { easy: 0, medium: 0, hard: 0, total: 0 });
-      setStreak(response.data.data.streak);
-      setHeatmap(response.data.data.heatmap || []);
-    } catch (error) {
-      console.error('[Fetch Dashboard Progress Error]:', error);
-    } finally {
-      setIsInitialLoading(false);
-      setIsRefreshing(false);
-    }
-  };
-
-  // Re-fetch progress metrics when user navigates to the tab
-  useFocusEffect(
-    useCallback(() => {
-      fetchDashboard(isInitialLoading);
-    }, [])
-  );
-
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    fetchDashboard(false);
-  };
 
   const openGoalModal = (topic: any) => {
     setSelectedTopicForGoal({
@@ -100,7 +64,7 @@ export default function ProgressScreen() {
       setIsGoalModalVisible(false);
       setIsSavingGoal(false);
       // Re-fetch to update progress bars
-      fetchDashboard(false);
+      dashboard.reload();
       Alert.alert('Success', `Goal updated for ${selectedTopicForGoal.name}!`);
     } catch (error: any) {
       console.error('[Save Goal Error]:', error);
@@ -110,7 +74,11 @@ export default function ProgressScreen() {
     }
   };
 
-  if (isInitialLoading) {
+  if (!progress && dashboard.error) {
+    return <ErrorState error={dashboard.error} onRetry={dashboard.refresh} />;
+  }
+
+  if (!progress) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -124,13 +92,15 @@ export default function ProgressScreen() {
         contentContainerStyle={styles.scrollContainer}
         refreshControl={
           <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
+            refreshing={dashboard.refreshing}
+            onRefresh={dashboard.refresh}
             colors={[theme.colors.primary]}
             tintColor={theme.colors.primary}
           />
         }
       >
+        <StaleBanner error={dashboard.error} savedAt={dashboard.savedAt} onRetry={dashboard.refresh} />
+
         {/* Streak + 12-week activity */}
         <View style={styles.dashboardHeader}>
           <Text style={styles.headerTitle}>Activity</Text>
