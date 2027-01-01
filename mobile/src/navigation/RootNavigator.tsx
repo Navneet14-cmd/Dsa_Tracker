@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, TouchableOpacity, Text } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -9,6 +9,13 @@ import { theme } from '../config/theme';
 // Import Screens
 import LoginScreen from '../screens/LoginScreen';
 import RegisterScreen from '../screens/RegisterScreen';
+import HomeScreen from '../screens/HomeScreen';
+import NeetCodeScreen from '../screens/NeetCodeScreen';
+import Commit45Screen from '../screens/Commit45Screen';
+import LeetCodeScreen from '../screens/LeetCodeScreen';
+import GithubScreen from '../screens/GithubScreen';
+import SettingsScreen from '../screens/SettingsScreen';
+import ServerScreen from '../screens/ServerScreen';
 import LogListScreen from '../screens/LogListScreen';
 import LogFormScreen from '../screens/LogFormScreen';
 import ProgressScreen from '../screens/ProgressScreen';
@@ -30,6 +37,7 @@ function AuthNavigator() {
     >
       <Stack.Screen name="Login" component={LoginScreen} />
       <Stack.Screen name="Register" component={RegisterScreen} />
+      <Stack.Screen name="Server" component={ServerScreen} options={{ headerShown: true, title: 'Server', headerStyle: { backgroundColor: theme.colors.background } }} />
     </Stack.Navigator>
   );
 }
@@ -63,15 +71,18 @@ function CustomTabBar({ state, descriptors, navigation, insets }: BottomTabBarPr
 
         // Icon mapping based on Stitch HTML classes
         let iconName: any = 'circle';
-        if (route.name === 'Log') iconName = 'format-list-bulleted';
-        else if (route.name === 'Progress') iconName = 'edit-note';
-        else if (route.name === 'Patterns') iconName = 'analytics';
+        if (route.name === 'Home') iconName = 'home';
+        else if (route.name === 'NeetCode') iconName = 'grid-view';
+        else if (route.name === 'Log') iconName = 'format-list-bulleted';
+        else if (route.name === 'Progress') iconName = 'analytics';
         else if (route.name === 'Revision') iconName = 'history';
 
         return (
           <TouchableOpacity
             key={route.key}
             onPress={onPress}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isFocused }}
             style={[
               styles.tabButton,
               isFocused && styles.tabButtonActive
@@ -95,26 +106,6 @@ function CustomTabBar({ state, descriptors, navigation, insets }: BottomTabBarPr
   );
 }
 
-function LogoutButton() {
-  const clearAuth = useAuthStore((state) => state.clearAuth);
-  return (
-    <TouchableOpacity
-      onPress={() =>
-        Alert.alert('Log out', 'Log out of this phone?', [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Log out', style: 'destructive', onPress: () => clearAuth() },
-        ])
-      }
-      accessibilityRole="button"
-      accessibilityLabel="Log out"
-      hitSlop={12}
-      style={{ paddingHorizontal: theme.spacing.lg }}
-    >
-      <MaterialIcons name="logout" size={22} color={theme.colors.primary} />
-    </TouchableOpacity>
-  );
-}
-
 // App Tab Dashboard Navigation Flow
 function AppTabNavigator() {
   return (
@@ -134,13 +125,13 @@ function AppTabNavigator() {
           fontWeight: theme.typography.fontWeights.bold,
           fontSize: theme.typography.fontSizes.xl,
         },
-        headerRight: () => <LogoutButton />,
       }}
     >
+      <Tab.Screen name="Home" component={HomeScreen} options={{ title: 'Today' }} />
       <Tab.Screen name="Log" component={LogListScreen} options={{ title: 'Ledger' }} />
-      <Tab.Screen name="Progress" component={ProgressScreen} options={{ title: 'Practice' }} />
-      <Tab.Screen name="Patterns" component={PatternsScreen} options={{ title: 'Stats' }} />
+      <Tab.Screen name="NeetCode" component={NeetCodeScreen} options={{ title: 'NeetCode' }} />
       <Tab.Screen name="Revision" component={RevisionScreen} options={{ title: 'Review' }} />
+      <Tab.Screen name="Progress" component={ProgressScreen} options={{ title: 'Stats' }} />
     </Tab.Navigator>
   );
 }
@@ -167,6 +158,11 @@ function AppNavigator() {
         component={LogFormScreen}
         options={({ route }: any) => ({ title: route.params?.problem ? 'Edit Problem' : 'Log New Problem' })}
       />
+      <Stack.Screen name="Commit45" component={Commit45Screen} options={{ title: 'Commit45' }} />
+      <Stack.Screen name="LeetCode" component={LeetCodeScreen} options={{ title: 'LeetCode' }} />
+      <Stack.Screen name="GitHub" component={GithubScreen} options={{ title: 'GitHub' }} />
+      <Stack.Screen name="Patterns" component={PatternsScreen} options={{ title: 'Patterns' }} />
+      <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings' }} />
     </Stack.Navigator>
   );
 }

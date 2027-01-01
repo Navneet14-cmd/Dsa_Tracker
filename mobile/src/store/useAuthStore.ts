@@ -36,6 +36,7 @@ interface AuthState {
   patterns: Pattern[];
   isHydrated: boolean;
   setAuth: (token: string, user: User) => Promise<void>;
+  setUser: (user: User) => void;
   clearAuth: () => Promise<void>;
   setTaxonomy: (topics: Topic[], patterns: Pattern[]) => void;
   loadTokenFromStorage: () => Promise<void>;
@@ -58,6 +59,8 @@ export const useAuthStore = create<AuthState>()(
           console.error('[Store Error] Failed to write secure token:', error);
         }
       },
+
+      setUser: (user: User) => set({ user }),
 
       clearAuth: async () => {
         set({ token: null, user: null, topics: [], patterns: [] });
@@ -98,9 +101,8 @@ export const useAuthStore = create<AuthState>()(
           if (error) {
             console.error('[Store Error] AsyncStorage hydration failed:', error);
           }
-          if (state) {
-            state.loadTokenFromStorage();
-          }
+          // Also after a failed read, or the app would wait on the spinner forever.
+          (state ?? useAuthStore.getState()).loadTokenFromStorage();
         };
       },
     }

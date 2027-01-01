@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useAuthStore } from '../store/useAuthStore';
 import { api } from '../services/api';
+import { errorMessage } from '../lib/cache';
+import { BUILT_IN_URL, useSettingsStore } from '../store/useSettingsStore';
 import { theme } from '../config/theme';
 
 export default function LoginScreen({ navigation }: any) {
@@ -10,6 +12,7 @@ export default function LoginScreen({ navigation }: any) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const server = useSettingsStore((state) => state.serverUrl) ?? BUILT_IN_URL;
   const setAuth = useAuthStore((state) => state.setAuth);
   const setTaxonomy = useAuthStore((state) => state.setTaxonomy);
 
@@ -47,7 +50,7 @@ export default function LoginScreen({ navigation }: any) {
       await setAuth(token, user);
     } catch (err: any) {
       console.error('[Login Error]:', err);
-      const apiMsg = err.response?.data?.message || 'Unable to connect to the server. Please check your network connection.';
+      const apiMsg = errorMessage(err);
       setError(apiMsg);
       setIsLoading(false);
     }
@@ -126,6 +129,12 @@ export default function LoginScreen({ navigation }: any) {
           >
             <Text style={[styles.switchText, isLoading && styles.disabledSwitchText]}>
               New Librarian? Register your ledger
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={() => navigation.navigate('Server')} disabled={isLoading} accessibilityRole="button">
+            <Text style={styles.switchText}>
+              {server ? `Server: ${server}` : 'Set the server address first'}
             </Text>
           </TouchableOpacity>
         </View>

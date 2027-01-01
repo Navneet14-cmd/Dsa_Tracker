@@ -13,11 +13,11 @@ import {
 } from 'react-native';
 import { api, deviceTimeZone } from '../services/api';
 import { useApiData } from '../hooks/useApiData';
-import { ErrorState, StaleBanner } from '../components/ui';
+import { Button, Card, ErrorState, StaleBanner, Stat, ui } from '../components/ui';
 import { theme } from '../config/theme';
 import ActivityCard, { HeatmapDay, Streak } from '../components/ActivityCard';
 
-export default function ProgressScreen() {
+export default function ProgressScreen({ navigation }: any) {
   const dashboard = useApiData<{ data: any }>('/dashboard/progress', { tz: deviceTimeZone() });
   const progress = dashboard.data?.data;
   const topics: any[] = progress?.topics ?? [];
@@ -143,6 +143,24 @@ export default function ProgressScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Averages over solves that have those details */}
+        <View style={styles.dashboardHeader}>
+          <Text style={styles.headerTitle}>How You Solve</Text>
+        </View>
+        <Card>
+          <View style={ui.row}>
+            <Stat label="Avg time" value={progress.avgTimeByDifficulty?.overall != null ? `${progress.avgTimeByDifficulty.overall}m` : '--'} />
+            <Stat label="Solved alone" value={progress.solvedAlonePct != null ? `${progress.solvedAlonePct}%` : '--'} />
+            <Stat label="Confidence" value={progress.avgConfidence != null ? `${progress.avgConfidence}/5` : '--'} />
+          </View>
+          {progress.needsDetailsCount > 0 ? (
+            <Text style={ui.link} accessibilityRole="button" onPress={() => navigation.navigate('Log', { needsDetails: true })}>
+              {progress.needsDetailsCount} solves aren't counted here until you add details
+            </Text>
+          ) : null}
+        </Card>
+        <Button title="Patterns coverage" kind="secondary" onPress={() => navigation.navigate('Patterns')} style={{ marginBottom: theme.spacing.lg }} />
 
         {/* Topic Mastery Section */}
         <View style={styles.topicLedgerHeader}>

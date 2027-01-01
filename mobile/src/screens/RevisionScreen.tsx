@@ -10,6 +10,7 @@ import {
   Alert,
 } from 'react-native';
 import { api, deviceTimeZone } from '../services/api';
+import { refreshReminders } from '../lib/notifications';
 import { useApiData } from '../hooks/useApiData';
 import { ErrorState, StaleBanner } from '../components/ui';
 import { theme } from '../config/theme';
@@ -55,6 +56,7 @@ export default function RevisionScreen() {
       await api.post(`/revisions/${id}/complete`, { rating });
       // Silent refresh to update lists (no blocking alert for smooth UX)
       await Promise.all([due.reload(), later.reload()]);
+      refreshReminders().catch(() => {});
     } catch (error: any) {
       console.error('[Complete Revision Error]:', error);
       const apiMsg = error.response?.data?.message || 'Failed to complete revision.';

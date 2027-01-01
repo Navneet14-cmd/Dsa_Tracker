@@ -20,13 +20,23 @@ import { theme } from '../config/theme';
 
 const PAGE_SIZE = 10;
 
-export default function LogListScreen({ navigation }: any) {
+export default function LogListScreen({ navigation, route }: any) {
   const [problems, setProblems] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [search, setSearch] = useState(''); // debounced searchQuery
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
   const [selectedPatternId, setSelectedPatternId] = useState<string | null>(null);
   const [selectedDifficulty, setSelectedDifficulty] = useState<string | null>(null);
+
+  const [needsDetails, setNeedsDetails] = useState(false);
+
+  // Home links here with { needsDetails: true }
+  useEffect(() => {
+    if (route.params?.needsDetails) {
+      setNeedsDetails(true);
+      navigation.setParams({ needsDetails: undefined });
+    }
+  }, [route.params?.needsDetails]);
 
   const [hasMore, setHasMore] = useState(true);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -50,8 +60,9 @@ export default function LogListScreen({ navigation }: any) {
       patternId: selectedPatternId ?? undefined,
       difficulty: selectedDifficulty ?? undefined,
       search: search || undefined,
+      needsDetails: needsDetails ? 'true' : undefined,
     }),
-    [selectedTopicId, selectedPatternId, selectedDifficulty, search]
+    [selectedTopicId, selectedPatternId, selectedDifficulty, search, needsDetails]
   );
 
   const page = useRef(1);
@@ -130,6 +141,9 @@ export default function LogListScreen({ navigation }: any) {
       >
         <View style={styles.cardHeader}>
           <Text style={styles.leetcodeNumber}>ENTRY_REF: {item.leetcodeNumber ? `#${String(item.leetcodeNumber).padStart(3, '0')}` : 'TUF'}</Text>
+          {(item.timeTakenMins === null || item.confidence === null || item.solvedAlone === null) && (
+            <Text style={[styles.confidenceText, { color: theme.colors.danger }]}>NEEDS DETAILS</Text>
+          )}
           {item.confidence && (
             <Text style={styles.confidenceText}>CONFIDENCE: {item.confidence}/5</Text>
           )}
@@ -155,7 +169,7 @@ export default function LogListScreen({ navigation }: any) {
 
         <View style={styles.cardFooter}>
           <Text style={styles.footerLabel}>RECORDED: <Text style={styles.footerValue}>{date}</Text></Text>
-          <Text style={styles.statusText}>{item.difficulty}</Text>
+          <Text style={styles.statusText}>{item.difficulty ?? 'UNRATED'}</Text>
         </View>
       </TouchableOpacity>
     );
@@ -257,6 +271,13 @@ export default function LogListScreen({ navigation }: any) {
             onPress={() => setSelectedDifficulty(null)}
           >
             <Text style={[styles.filterChipText, !selectedDifficulty && styles.activeFilterChipText]}>All Diff</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.filterChip, needsDetails && styles.activeFilterChip]}
+            onPress={() => setNeedsDetails(!needsDetails)}
+            accessibilityState={{ selected: needsDetails }}
+          >
+            <Text style={[styles.filterChipText, needsDetails && styles.activeFilterChipText]}>Needs details</Text>
           </TouchableOpacity>
           {['EASY', 'MEDIUM', 'HARD'].map((diff) => (
             <TouchableOpacity

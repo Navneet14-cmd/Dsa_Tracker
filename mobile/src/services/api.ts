@@ -1,26 +1,31 @@
 import axios from 'axios';
-import { Platform } from 'react-native';
 import { useAuthStore } from '../store/useAuthStore';
-
-// For local development:
-// - iOS simulators can connect directly to localhost
-// - Android emulators map localhost of host PC to 10.0.2.2
-// - Physical devices require configuring host PC's local LAN IP (e.g. http://192.168.1.50:3000)
-const DEFAULT_API_URL = Platform.select({
-  ios: 'http://localhost:3000',
-  android: 'http://10.0.2.2:3000',
-  default: 'http://localhost:3000',
-});
-
-const baseURL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL;
+import { currentServerUrl } from '../store/useSettingsStore';
 
 export const api = axios.create({
-  baseURL,
   timeout: 10000,
   headers: {
     'Content-Type': 'application/json',
   },
 });
+
+// Syncing waits for LeetCode and GitHub, so it can take a while.
+export const SYNC_TIMEOUT_MS = 120000;
+
+/** Checks an address before it is saved. Throws a message worth showing. */
+export async function testServer(url: string): Promise<void> {
+  let body: any;
+  try {
+    body = (await axios.get(`${url}/health`, { timeout: 6000 })).data;
+  } catch (err: any) {
+    throw new Error(
+      err.response
+        ? `Something answered at ${url}, but not a healthy DSA Tracker server (${err.response.status}).`
+        : `No answer from ${url}. Check the address, that the server is running, and that Tailscale or Wi-Fi is on.`
+    );
+  }
+  if (body?.status !== 'ok') throw new Error(`${url} isn't a DSA Tracker server.`);
+}
 
 // Device IANA time zone (e.g. "Asia/Kolkata"), sent to endpoints that group by
 // calendar day (upcoming revisions, streaks, heatmap). Undefined => server uses UTC.
@@ -35,6 +40,9 @@ export const deviceTimeZone = (): string | undefined => {
 // Request interceptor to automatically attach authorization header
 api.interceptors.request.use(
   (config) => {
+    // Read on every request, so changing the server needs no restart.
+    config.baseURL = currentServerUrl();
+    if (!config.baseURL) return Promise.reject(new Error('Set the server address first (Server settings).'));
     const token = useAuthStore.getState().token;
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;

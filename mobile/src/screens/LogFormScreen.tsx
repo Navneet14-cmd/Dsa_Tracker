@@ -8,12 +8,14 @@ import {
   ScrollView, 
   Switch, 
   ActivityIndicator, 
-  Alert
+  Alert,
+  KeyboardAvoidingView
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { theme } from '../config/theme';
+import { Chip } from '../components/ui';
 import ProblemHistory from '../components/ProblemHistory';
 
 const formatDays = (d: number) => `${d} ${d === 1 ? 'day' : 'days'}`;
@@ -29,15 +31,15 @@ export default function LogFormScreen({ route, navigation }: any) {
   // Form fields states
   const [leetcodeNumber, setLeetcodeNumber] = useState('');
   const [title, setTitle] = useState('');
-  const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD'>('EASY');
+  const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD' | null>('EASY');
   const [selectedTopicIds, setSelectedTopicIds] = useState<string[]>([]);
   const [selectedPatternIds, setSelectedPatternIds] = useState<string[]>([]);
   const [timeTakenMins, setTimeTakenMins] = useState('');
-  const [dateSolved, setDateSolved] = useState(new Date());
-  const [solvedAlone, setSolvedAlone] = useState(true);
+  const [dateSolved, setDateSolved] = useState<Date | null>(new Date()); // null: solved in the past
+  const [solvedAlone, setSolvedAlone] = useState<boolean | null>(true);
   const [notes, setNotes] = useState('');
   const [needsRevision, setNeedsRevision] = useState(false);
-  const [confidence, setConfidence] = useState<number>(3);
+  const [confidence, setConfidence] = useState<number | null>(3);
 
   // Status states
   const [isLoading, setIsLoading] = useState(false);
@@ -46,7 +48,7 @@ export default function LogFormScreen({ route, navigation }: any) {
   // Pre-populate fields in Edit Mode
   useEffect(() => {
     if (isEditMode && problem) {
-      setLeetcodeNumber(problem.leetcodeNumber.toString());
+      setLeetcodeNumber(problem.leetcodeNumber?.toString() ?? '');
       setTitle(problem.title);
       setDifficulty(problem.difficulty);
       
@@ -56,8 +58,8 @@ export default function LogFormScreen({ route, navigation }: any) {
       setSelectedTopicIds(tIds);
       setSelectedPatternIds(pIds);
       
-      setTimeTakenMins(problem.timeTakenMins.toString());
-      setDateSolved(new Date(problem.dateSolved));
+      setTimeTakenMins(problem.timeTakenMins?.toString() ?? '');
+      setDateSolved(problem.dateSolved ? new Date(problem.dateSolved) : null);
       setSolvedAlone(problem.solvedAlone);
       setNotes(problem.notes || '');
       setNeedsRevision(problem.needsRevision);
@@ -87,10 +89,11 @@ export default function LogFormScreen({ route, navigation }: any) {
 
   // Submit Handler
   const handleSubmit = async () => {
-    const num = parseInt(leetcodeNumber, 10);
-    const mins = parseInt(timeTakenMins, 10);
+    // Synced entries may be saved with details still missing; new ones need them.
+    const num = isEditMode && problem.leetcodeNumber === null && !leetcodeNumber.trim() ? null : parseInt(leetcodeNumber, 10);
+    const mins = isEditMode && problem.timeTakenMins === null && !timeTakenMins.trim() ? null : parseInt(timeTakenMins, 10);
 
-    if (isNaN(num) || num <= 0) {
+    if (num !== null && (isNaN(num) || num <= 0)) {
       Alert.alert('Validation Error', 'Please enter a valid LeetCode problem number.');
       return;
     }
@@ -100,7 +103,7 @@ export default function LogFormScreen({ route, navigation }: any) {
       return;
     }
 
-    if (isNaN(mins) || mins < 0) {
+    if (mins !== null && (isNaN(mins) || mins < 0)) {
       Alert.alert('Validation Error', 'Please enter valid minutes taken.');
       return;
     }
@@ -114,7 +117,7 @@ export default function LogFormScreen({ route, navigation }: any) {
       topicIds: selectedTopicIds,
       patternIds: selectedPatternIds,
       timeTakenMins: mins,
-      dateSolved: dateSolved.toISOString(),
+      dateSolved: dateSolved?.toISOString() ?? null,
       solvedAlone,
       notes: notes.trim() || null,
       needsRevision,
@@ -227,8 +230,13 @@ export default function LogFormScreen({ route, navigation }: any) {
   };
 
   return (
-    <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContainer}>
+    <KeyboardAvoidingView behavior="padding" style={styles.container}>
+      <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
+        {isEditMode && (problem.timeTakenMins === null || problem.confidence === null || problem.solvedAlone === null) ? (
+          <Text style={{ color: theme.colors.danger, fontFamily: theme.fonts.sans, fontSize: 12 }}>
+            This solve was synced. Add the time, confidence and whether you solved it alone so it counts in your stats.
+          </Text>
+        ) : null}
         {/* LeetCode Number & Title */}
         <View style={styles.row}>
           <View style={styles.halfWidth}>
@@ -336,11 +344,12 @@ export default function LogFormScreen({ route, navigation }: any) {
           onPress={() => setShowDatePicker(true)}
           disabled={isLoading}
         >
-          <Text style={styles.dateButtonText}>{dateSolved.toLocaleDateString()}</Text>
+          <Text style={styles.dateButtonText}>{dateSolved ? dateSolved.toLocaleDateString() : 'In the past (no date)'}</Text>
         </TouchableOpacity>
         {showDatePicker && (
           <DateTimePicker
-            value={dateSolved}
+            value={dateSolved ?? new Date()}
+            maximumDate={new Date()}
             mode="date"
             display="default"
             onValueChange={handleDateChange}
@@ -354,13 +363,11 @@ export default function LogFormScreen({ route, navigation }: any) {
             <View style={styles.switchLabelContainer}>
               <Text style={styles.label}>Solved Alone</Text>
             </View>
-            <Switch
-              value={solvedAlone}
-              onValueChange={setSolvedAlone}
-              disabled={isLoading}
-              trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
-              thumbColor={theme.colors.background}
-            />
+            <View style={{ flexDirection: 'row' }}>
+              {[true, false].map((value) => (
+                <Chip key={String(value)} label={value ? 'Yes' : 'No'} active={solvedAlone === value} onPress={() => !isLoading && setSolvedAlone(value)} />
+              ))}
+            </View>
           </View>
           <View style={styles.switchRowItem}>
             <View style={styles.switchLabelContainer}>
@@ -437,7 +444,7 @@ export default function LogFormScreen({ route, navigation }: any) {
           </TouchableOpacity>
         )}
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
