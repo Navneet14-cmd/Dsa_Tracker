@@ -9,13 +9,13 @@ import {
   Switch, 
   ActivityIndicator, 
   Alert,
-  Modal
+  KeyboardAvoidingView
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { api, AI_REQUEST_TIMEOUT_MS } from '../services/api';
+import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { theme } from '../config/theme';
-import SourceBadge from '../components/SourceBadge';
+import { Chip } from '../components/ui';
 import ProblemHistory from '../components/ProblemHistory';
 
 const formatDays = (d: number) => `${d} ${d === 1 ? 'day' : 'days'}`;
@@ -31,29 +31,24 @@ export default function LogFormScreen({ route, navigation }: any) {
   // Form fields states
   const [leetcodeNumber, setLeetcodeNumber] = useState('');
   const [title, setTitle] = useState('');
-  const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD'>('EASY');
+  const [difficulty, setDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD' | null>('EASY');
   const [selectedTopicIds, setSelectedTopicIds] = useState<string[]>([]);
   const [selectedPatternIds, setSelectedPatternIds] = useState<string[]>([]);
   const [timeTakenMins, setTimeTakenMins] = useState('');
-  const [dateSolved, setDateSolved] = useState(new Date());
-  const [solvedAlone, setSolvedAlone] = useState(true);
+  const [dateSolved, setDateSolved] = useState<Date | null>(new Date()); // null: solved in the past
+  const [solvedAlone, setSolvedAlone] = useState<boolean | null>(true);
   const [notes, setNotes] = useState('');
   const [needsRevision, setNeedsRevision] = useState(false);
-  const [confidence, setConfidence] = useState<number>(3);
+  const [confidence, setConfidence] = useState<number | null>(3);
 
   // Status states
   const [isLoading, setIsLoading] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
-  // AI Modal States
-  const [isAIModalVisible, setIsAIModalVisible] = useState(false);
-  const [isAILoading, setIsAILoading] = useState(false);
-  const [aiData, setAiData] = useState<any>(null);
-
   // Pre-populate fields in Edit Mode
   useEffect(() => {
     if (isEditMode && problem) {
-      setLeetcodeNumber(problem.leetcodeNumber.toString());
+      setLeetcodeNumber(problem.leetcodeNumber?.toString() ?? '');
       setTitle(problem.title);
       setDifficulty(problem.difficulty);
       
@@ -63,8 +58,8 @@ export default function LogFormScreen({ route, navigation }: any) {
       setSelectedTopicIds(tIds);
       setSelectedPatternIds(pIds);
       
-      setTimeTakenMins(problem.timeTakenMins.toString());
-      setDateSolved(new Date(problem.dateSolved));
+      setTimeTakenMins(problem.timeTakenMins?.toString() ?? '');
+      setDateSolved(problem.dateSolved ? new Date(problem.dateSolved) : null);
       setSolvedAlone(problem.solvedAlone);
       setNotes(problem.notes || '');
       setNeedsRevision(problem.needsRevision);
@@ -94,10 +89,11 @@ export default function LogFormScreen({ route, navigation }: any) {
 
   // Submit Handler
   const handleSubmit = async () => {
-    const num = parseInt(leetcodeNumber, 10);
-    const mins = parseInt(timeTakenMins, 10);
+    // Synced entries may be saved with details still missing; new ones need them.
+    const num = isEditMode && problem.leetcodeNumber === null && !leetcodeNumber.trim() ? null : parseInt(leetcodeNumber, 10);
+    const mins = isEditMode && problem.timeTakenMins === null && !timeTakenMins.trim() ? null : parseInt(timeTakenMins, 10);
 
-    if (isNaN(num) || num <= 0) {
+    if (num !== null && (isNaN(num) || num <= 0)) {
       Alert.alert('Validation Error', 'Please enter a valid LeetCode problem number.');
       return;
     }
@@ -107,7 +103,7 @@ export default function LogFormScreen({ route, navigation }: any) {
       return;
     }
 
-    if (isNaN(mins) || mins < 0) {
+    if (mins !== null && (isNaN(mins) || mins < 0)) {
       Alert.alert('Validation Error', 'Please enter valid minutes taken.');
       return;
     }
@@ -121,7 +117,7 @@ export default function LogFormScreen({ route, navigation }: any) {
       topicIds: selectedTopicIds,
       patternIds: selectedPatternIds,
       timeTakenMins: mins,
-      dateSolved: dateSolved.toISOString(),
+      dateSolved: dateSolved?.toISOString() ?? null,
       solvedAlone,
       notes: notes.trim() || null,
       needsRevision,
@@ -138,33 +134,9 @@ export default function LogFormScreen({ route, navigation }: any) {
         ]);
       } else {
         // Create Mode: POST /problems
-        const createResponse = await api.post('/problems', payload);
-        const createdId = createResponse.data.problem.id;
-
-        // Immediately trigger AI recommendations modal loading state
-        setIsAILoading(true);
-        setIsAIModalVisible(true);
+        await api.post('/problems', payload);
         setIsLoading(false);
-
-        try {
-          const aiResponse = await api.post(
-            '/ai/recommend',
-            { problemId: createdId },
-            { timeout: AI_REQUEST_TIMEOUT_MS }
-          );
-          setAiData(aiResponse.data);
-          setIsAILoading(false);
-        } catch (aiError) {
-          console.error('[AI Recommendation Load Failure]:', aiError);
-          setIsAIModalVisible(false);
-          setIsAILoading(false);
-          // Decoupled: inform user but return to list anyway since problem is saved
-          Alert.alert(
-            'Problem Saved',
-            'Your problem has been logged successfully, but AI recommendations are currently unavailable. Please try again later.',
-            [{ text: 'Got it', onPress: () => navigation.goBack() }]
-          );
-        }
+        navigation.goBack();
       }
     } catch (error: any) {
       setIsLoading(false);
@@ -258,8 +230,13 @@ export default function LogFormScreen({ route, navigation }: any) {
   };
 
   return (
-    <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContainer}>
+    <KeyboardAvoidingView behavior="padding" style={styles.container}>
+      <ScrollView contentContainerStyle={styles.scrollContainer} keyboardShouldPersistTaps="handled">
+        {isEditMode && (problem.timeTakenMins === null || problem.confidence === null || problem.solvedAlone === null) ? (
+          <Text style={{ color: theme.colors.danger, fontFamily: theme.fonts.sans, fontSize: 12 }}>
+            This solve was synced. Add the time, confidence and whether you solved it alone so it counts in your stats.
+          </Text>
+        ) : null}
         {/* LeetCode Number & Title */}
         <View style={styles.row}>
           <View style={styles.halfWidth}>
@@ -367,11 +344,12 @@ export default function LogFormScreen({ route, navigation }: any) {
           onPress={() => setShowDatePicker(true)}
           disabled={isLoading}
         >
-          <Text style={styles.dateButtonText}>{dateSolved.toLocaleDateString()}</Text>
+          <Text style={styles.dateButtonText}>{dateSolved ? dateSolved.toLocaleDateString() : 'In the past (no date)'}</Text>
         </TouchableOpacity>
         {showDatePicker && (
           <DateTimePicker
-            value={dateSolved}
+            value={dateSolved ?? new Date()}
+            maximumDate={new Date()}
             mode="date"
             display="default"
             onValueChange={handleDateChange}
@@ -385,13 +363,11 @@ export default function LogFormScreen({ route, navigation }: any) {
             <View style={styles.switchLabelContainer}>
               <Text style={styles.label}>Solved Alone</Text>
             </View>
-            <Switch
-              value={solvedAlone}
-              onValueChange={setSolvedAlone}
-              disabled={isLoading}
-              trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
-              thumbColor={theme.colors.background}
-            />
+            <View style={{ flexDirection: 'row' }}>
+              {[true, false].map((value) => (
+                <Chip key={String(value)} label={value ? 'Yes' : 'No'} active={solvedAlone === value} onPress={() => !isLoading && setSolvedAlone(value)} />
+              ))}
+            </View>
           </View>
           <View style={styles.switchRowItem}>
             <View style={styles.switchLabelContainer}>
@@ -468,53 +444,7 @@ export default function LogFormScreen({ route, navigation }: any) {
           </TouchableOpacity>
         )}
       </ScrollView>
-
-      {/* AI Recommendation Modal Overlay */}
-      <Modal
-        visible={isAIModalVisible}
-        transparent={true}
-        animationType="slide"
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            {isAILoading ? (
-              <View style={styles.modalLoadingContainer}>
-                <ActivityIndicator size="large" color={theme.colors.primary} />
-                <Text style={styles.modalLoadingText}>Finding your next problems...</Text>
-              </View>
-            ) : (
-              <ScrollView contentContainerStyle={styles.modalScrollContainer}>
-                <Text style={styles.modalTitle}>AI Recommendations</Text>
-                <SourceBadge source={aiData?.source} fallbackFrom={aiData?.fallbackFrom} />
-                
-                {aiData?.overallReason && (
-                  <Text style={styles.overallReasonText}>{aiData.overallReason}</Text>
-                )}
-
-                <Text style={styles.sectionHeading}>Up Next Suggestions:</Text>
-                
-                {aiData?.recommendations?.map((rec: any, idx: number) => (
-                  <View key={idx} style={styles.recCard}>
-                    <Text style={styles.recProblemTitle}>#{rec.number} - {rec.title}</Text>
-                    <Text style={styles.recReasonText}>{rec.reason}</Text>
-                  </View>
-                ))}
-
-                <TouchableOpacity 
-                  style={styles.closeModalButton}
-                  onPress={() => {
-                    setIsAIModalVisible(false);
-                    navigation.goBack();
-                  }}
-                >
-                  <Text style={styles.closeModalText}>Got it!</Text>
-                </TouchableOpacity>
-              </ScrollView>
-            )}
-          </View>
-        </View>
-      </Modal>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -723,103 +653,4 @@ const styles = StyleSheet.create({
   },
 
   // Modal styling
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(73, 71, 64, 0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.xl,
-  },
-  modalContent: {
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.borderRadius.md,
-    width: '100%',
-    maxHeight: '85%',
-    borderWidth: 2,
-    borderColor: theme.colors.border,
-    overflow: 'hidden',
-  },
-  modalLoadingContainer: {
-    padding: theme.spacing.xxl,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalLoadingText: {
-    color: theme.colors.textSecondary,
-    fontFamily: theme.fonts.sans,
-    marginTop: theme.spacing.lg,
-    fontSize: theme.typography.fontSizes.sm,
-    textAlign: 'center',
-  },
-  modalScrollContainer: {
-    padding: theme.spacing.xl,
-  },
-  modalTitle: {
-    color: theme.colors.text,
-    fontFamily: theme.fonts.display,
-    fontStyle: 'italic',
-    fontSize: theme.typography.fontSizes.xxl,
-    fontWeight: theme.typography.fontWeights.bold,
-    textAlign: 'center',
-    marginBottom: theme.spacing.md,
-  },
-  overallReasonText: {
-    color: theme.colors.textSecondary,
-    fontFamily: theme.fonts.sans,
-    fontSize: theme.typography.fontSizes.sm,
-    lineHeight: 20,
-    marginBottom: theme.spacing.lg,
-    textAlign: 'center',
-    backgroundColor: theme.colors.surfaceSecondary,
-    padding: theme.spacing.md,
-    borderRadius: theme.borderRadius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  sectionHeading: {
-    color: theme.colors.primaryLight,
-    fontFamily: theme.fonts.sans,
-    fontWeight: theme.typography.fontWeights.bold,
-    fontSize: theme.typography.fontSizes.sm,
-    marginBottom: theme.spacing.md,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  recCard: {
-    backgroundColor: theme.colors.surfaceSecondary,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing.md,
-    marginBottom: theme.spacing.md,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: theme.colors.border,
-  },
-  recProblemTitle: {
-    color: theme.colors.text,
-    fontFamily: theme.fonts.sans,
-    fontWeight: theme.typography.fontWeights.bold,
-    fontSize: theme.typography.fontSizes.sm,
-    marginBottom: 4,
-  },
-  recReasonText: {
-    color: theme.colors.textSecondary,
-    fontFamily: theme.fonts.sans,
-    fontSize: theme.typography.fontSizes.xs,
-    lineHeight: 16,
-  },
-  closeModalButton: {
-    backgroundColor: theme.colors.primary,
-    padding: theme.spacing.md,
-    borderRadius: theme.borderRadius.sm,
-    alignItems: 'center',
-    marginTop: theme.spacing.lg,
-  },
-  closeModalText: {
-    color: '#ffffff',
-    fontFamily: theme.fonts.mono,
-    fontWeight: theme.typography.fontWeights.bold,
-    fontSize: theme.typography.fontSizes.xs,
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
 });

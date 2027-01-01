@@ -1,0 +1,94 @@
+# Builds the signed, standalone Android app and attaches it to a GitHub Release.
+# Run it by pushing a version tag:  git tag v1.0.1 && git push origin v1.0.1
+#
+# Signing uses four repository secrets, always the same key, so every APK installs
+# as an update: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD. The repository variable
+# ANDROID_CERT_SHA256 (public) pins the key: a different one fails the build.
+name: Release APK
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+concurrency: release-apk
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install, typecheck and test
+        working-directory: mobile
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Generate the Android project
+        working-directory: mobile
+        run: |
+          echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "ANDROID_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          export APP_VERSION="${GITHUB_REF_NAME#v}" ANDROID_VERSION_CODE="$GITHUB_RUN_NUMBER"
+          npx expo prebuild --platform android --no-install
+
+      - name: Build and sign
+        working-directory: mobile/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "::error::The signing secrets are missing."; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          # 64-bit ARM only: every phone that runs this Android version, and a much smaller file.
+          ./gradlew :app:assembleRelease --no-daemon \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+
+      - name: Check the APK
+        env:
+          EXPECTED: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          apk="DSA-Tracker-${GITHUB_REF_NAME}.apk"
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "$apk"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" | tee certs.txt
+          test -n "$EXPECTED" && grep -qi "SHA-256 digest: $EXPECTED" certs.txt || { echo "::error::Not signed with the expected key."; exit 1; }
+          "$tools/aapt2" dump badging "$apk" | grep -E "^package|application-label:|sdkVersion|targetSdk|native-code"
+          "$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml | grep -E "usesCleartextTraffic|debuggable" || true
+          "$tools/aapt2" dump xmltree "$apk" --file AndroidManifest.xml | grep -q 'usesCleartextTraffic.*=true'
+          unzip -l "$apk" | grep -q assets/index.android.bundle
+          ls -lh "$apk"
+          echo "APK=$apk" >> "$GITHUB_ENV"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$APK" --title "DSA Tracker ${GITHUB_REF_NAME#v}" --generate-notes \
+            --notes "Download the APK on your phone and open it to install or update. Then set your server's address on the login screen."
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"

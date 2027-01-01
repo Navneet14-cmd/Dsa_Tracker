@@ -1,21 +1,14 @@
 <#
 .SYNOPSIS
-  First-time setup: .env, dependencies, Prisma client, migrations, seed data, build, Ollama model.
+  First-time setup: .env, dependencies, Prisma client, migrations, seed data, build. No AI needed.
 
 .DESCRIPTION
-  Safe to re-run. An existing .env is kept, but these keys are always (re)written:
-    AI_PROVIDER   -AiProvider, default ollama
-    OLLAMA_MODEL  -OllamaModel, default chosen from RAM: qwen2.5:7b with 16 GB or more, else qwen2.5:3b
-    DATABASE_URL  only when -DatabaseUrl is given
+  Safe to re-run. An existing .env is kept; DATABASE_URL is only written when -DatabaseUrl is given.
 
 .EXAMPLE
   .\scripts\windows\setup.ps1 -DatabaseUrl "postgresql://dsa:YOUR_PASSWORD@localhost:5432/dsatracker?schema=public"
 #>
-param(
-    [string]$DatabaseUrl,
-    [ValidateSet('rules', 'ollama', 'anthropic')][string]$AiProvider = 'ollama',
-    [string]$OllamaModel
-)
+param([string]$DatabaseUrl)
 
 . "$PSScriptRoot\common.ps1"
 
@@ -41,13 +34,7 @@ if (-not (Test-Path -LiteralPath $envFile)) {
     Write-Host '    .env already exists; keeping its other settings.'
 }
 
-Set-EnvValue 'AI_PROVIDER' $AiProvider
-Write-Host "    AI_PROVIDER=$AiProvider"
-
-$ramGiB = Get-RamGiB
-if (-not $OllamaModel) { $OllamaModel = Get-RecommendedOllamaModel }
-Set-EnvValue 'OLLAMA_MODEL' $OllamaModel
-Write-Host "    OLLAMA_MODEL=$OllamaModel  (RAM: $ramGiB GiB)"
+Disable-OllamaProvider
 
 if ($DatabaseUrl) {
     Set-EnvValue 'DATABASE_URL' $DatabaseUrl
@@ -69,40 +56,11 @@ Invoke-Native npx @('prisma', 'generate')
 Write-Step 'Applying database migrations'
 Invoke-Native npx @('prisma', 'migrate', 'deploy')
 
-Write-Step 'Seeding topics and patterns (idempotent)'
+Write-Step 'Seeding topics, patterns and the NeetCode 150 (idempotent)'
 Invoke-Native npx @('prisma', 'db', 'seed')
 
 Write-Step 'Building'
 Invoke-Native npm @('run', 'build')
-
-if ($AiProvider -eq 'ollama') {
-    Write-Step "Ollama model ($OllamaModel)"
-    $ollama = Get-OllamaExe
-    if (-not $ollama) {
-        Write-Host ''
-        Write-Host '    ************************************************************' -ForegroundColor Yellow
-        Write-Host '    WARNING: Ollama is not installed.' -ForegroundColor Yellow
-        Write-Host '    Install it:   winget install --id Ollama.Ollama -e' -ForegroundColor Yellow
-        Write-Host '    Then re-run this script (it pulls the model), or run:' -ForegroundColor Yellow
-        Write-Host "                  ollama pull $OllamaModel" -ForegroundColor Yellow
-        Write-Host '    Until then the API answers AI requests with "Smart rules".' -ForegroundColor Yellow
-        Write-Host '    ************************************************************' -ForegroundColor Yellow
-    } else {
-        if (-not (Test-PortOpen $OllamaPort)) {
-            # 'ollama pull' talks to the server; start one for now. After a reboot the
-            # "DSA Tracker Ollama" startup task runs it (install-startup-task.ps1).
-            Write-Host '    Ollama is not running; starting "ollama serve" in the background.'
-            Start-Process -FilePath $ollama -ArgumentList 'serve' -WindowStyle Hidden | Out-Null
-            if (-not (Wait-Port $OllamaPort 30)) { throw "Ollama did not start on port $OllamaPort. Try running 'ollama serve' by hand to see why." }
-        }
-        if (Test-OllamaModelInstalled $OllamaModel) {
-            Write-Host "    $OllamaModel is already installed."
-        } else {
-            Write-Host "    Pulling $OllamaModel (a few GB, one-time)..."
-            Invoke-Native $ollama @('pull', $OllamaModel)
-        }
-    }
-}
 
 Write-Host ''
 Write-Host 'Setup complete. Next: .\scripts\windows\start.ps1' -ForegroundColor Green

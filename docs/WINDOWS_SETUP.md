@@ -1,20 +1,19 @@
 # Running the backend on an always-on Windows laptop
 
 This guide turns a Windows 10/11 laptop into a small home server that runs
-**Postgres**, **Ollama** and the **DSA Tracker API**. The Expo app on your phone
+**Postgres** and the **DSA Tracker API**. It needs no AI. The Expo app on your phone
 then talks to the laptop over your Wi-Fi, or from anywhere through Tailscale.
 
 ```
  phone (Expo app) ──Wi-Fi / Tailscale──▶ laptop :3000  DSA Tracker API (pm2)        task "DSA Tracker API"
-                                                 ├──▶ localhost:5432   Postgres     Windows service
-                                                 └──▶ localhost:11434  Ollama       task "DSA Tracker Ollama"
+                                                 └──▶ localhost:5432   Postgres     Windows service
 ```
 
-Only port 3000 is reachable from other devices. Postgres and Ollama only listen on
-localhost, and the API runs on the same machine, so they never need to be exposed.
+Only port 3000 is reachable from other devices. Postgres only listens on localhost,
+and the API runs on the same machine, so it never needs to be exposed.
 
-**Short version:** do steps 1–4. Then run `start.ps1`,
-`install-startup-task.ps1` (Admin) and `check.ps1`. Do steps 6–11 once.
+**Short version:** do steps 1–3. Then run `start.ps1`,
+`install-startup-task.ps1` (Admin) and `check.ps1`. Do steps 5–10 once.
 
 Run every command in **PowerShell**. Commands marked **(Admin)** need an
 elevated window: right-click Start, then choose *Terminal (Admin)*.
@@ -28,7 +27,6 @@ Use `winget`, which ships with Windows 11 and current Windows 10:
 ```powershell
 winget install --id Git.Git -e
 winget install --id OpenJS.NodeJS.LTS -e
-winget install --id Ollama.Ollama -e
 winget install --id tailscale.tailscale -e     # optional, for access away from home
 ```
 
@@ -36,7 +34,7 @@ Then **close and reopen PowerShell** so the new commands are on your PATH, and
 check them:
 
 ```powershell
-git --version; node -v; npm -v; ollama --version
+git --version; node -v; npm -v
 npm install -g pm2
 ```
 
@@ -86,7 +84,7 @@ Get-Service postgresql*
 ```powershell
 winget install --id Docker.DockerDesktop -e
 # reboot, start Docker Desktop once, enable "Start Docker Desktop when you sign in"
-cd $HOME\Dsa-Tracker        # after cloning (step 4)
+cd $HOME\Dsa-Tracker        # after cloning (step 3)
 docker compose up -d db
 ```
 
@@ -94,44 +92,7 @@ This uses `docker-compose.yml`: user `dsa`, password `dsa`, port 5432, and it
 creates both `dsatracker` and `dsatracker_test`. Docker only starts after you
 log in, so also turn on Windows auto-login, or log in once after every reboot.
 
-## 3. Ollama and the model
-
-Install Ollama (step 1). You don't need to pull a model by hand: `setup.ps1`
-(step 4) chooses one based on how much RAM the laptop has and pulls it.
-
-| RAM | Model `setup.ps1` picks | Download |
-|---|---|---|
-| 16 GB or more | `qwen2.5:7b` | ~4.7 GB |
-| less than 16 GB | `qwen2.5:3b` | ~1.9 GB |
-
-To check the RAM: `[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)`.
-Windows reports a little less than what's installed, so the cut-off is 15 GiB
-and a "16 GB" laptop counts as 16 GB. To use a different model, pass
-`-OllamaModel llama3.2:3b` (or any model) to `setup.ps1`.
-
-**You don't need `OLLAMA_HOST` or a firewall rule for port 11434.** The API
-reaches Ollama at `OLLAMA_BASE_URL=http://localhost:11434` on the same machine.
-Keep Ollama's default of listening on 127.0.0.1, so nobody else on your
-network can use it.
-
-**Boot vs. login.** The Ollama installer adds a tray app that starts Ollama only
-when you *log in*. The API starts at *boot*. Step 8 adds a startup task that
-runs `ollama serve` at boot, before the API and without anyone logging in. It
-also turns off the tray app's auto-start, because both would try to use port
-11434. If you'd rather turn the tray app off yourself, or turn it back on later:
-
-- Settings > Apps > Startup > **Ollama**: Off (or On). Or:
-- Press Win+R, type `shell:startup`, then delete or restore `Ollama.lnk`.
-  `install-startup-task.ps1` moves it to `%APPDATA%\DSA-Tracker\disabled-startup\`.
-
-You can still open the Ollama app by hand. If it complains that port 11434 is
-in use, that's the boot task's server, and you can ignore the message. The API
-keeps using that server.
-
-If Ollama is down or slow, the API answers AI requests with the built-in
-"Smart rules" provider, so the app keeps working.
-
-## 4. Get the code and configure it
+## 3. Get the code and configure it
 
 ```powershell
 cd $HOME
@@ -147,14 +108,9 @@ With Docker (option B), use
 
 1. Creates `.env` from `.env.example` with a random `JWT_SECRET` and `NODE_ENV=production`.
    If `.env` already exists, it's kept.
-2. Always writes `AI_PROVIDER=ollama` (override with `-AiProvider rules|anthropic`),
-   `OLLAMA_MODEL` (chosen from RAM, see step 3; override with `-OllamaModel`),
-   and `DATABASE_URL` when you pass `-DatabaseUrl`.
-3. Runs `npm ci`, `prisma generate`, `prisma migrate deploy` and
-   `prisma db seed` (topics and patterns; safe to repeat), then builds.
-4. Pulls the model with `ollama pull`, starting Ollama first if it isn't
-   running. If Ollama isn't installed, it prints a clear warning and skips this
-   step. Install Ollama and re-run `setup.ps1` later.
+2. Writes `DATABASE_URL` when you pass `-DatabaseUrl`.
+3. Runs `npm ci`, `prisma generate`, `prisma migrate deploy` and `prisma db seed`
+   (topics, patterns and the NeetCode 150; safe to repeat), then builds.
 
 It's safe to re-run at any time.
 
@@ -162,14 +118,9 @@ Settings in `.env` you might change (each one is explained in `.env.example`):
 
 | Variable | Default | Notes |
 |---|---|---|
-| `AI_PROVIDER` | `ollama` (written by setup) | `rules`, `ollama` or `anthropic` |
-| `OLLAMA_MODEL` | `qwen2.5:7b` or `qwen2.5:3b` (by RAM) | must match `ollama list` |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | leave it: Ollama runs on this machine |
-| `OLLAMA_TIMEOUT_MS` | `150000` | raise it on slow CPUs |
 | `PORT` / `HOST` | `3000` / `0.0.0.0` | `0.0.0.0` makes it reachable from the LAN |
-| `ANTHROPIC_API_KEY` | empty | only for `AI_PROVIDER=anthropic` |
 
-## 5. Start it
+## 4. Start it
 
 ```powershell
 .\scripts\windows\start.ps1
@@ -188,12 +139,12 @@ Useful pm2 commands: `pm2 status`, `pm2 logs dsa-tracker-api`,
 `pm2 restart dsa-tracker-api`, `pm2 stop dsa-tracker-api`. Logs are written to
 `.\logs\`.
 
-Until you do step 8, the API runs inside your login session, so **signing out
-stops it**. Locking the screen (Win+L) is fine. After step 8, `start.ps1` and
+Until you do step 7, the API runs inside your login session, so **signing out
+stops it**. Locking the screen (Win+L) is fine. After step 7, `start.ps1` and
 `update.ps1` hand pm2 over to the startup task, and the API keeps running after
 you sign out.
 
-## 6. Give the laptop a fixed LAN IP
+## 5. Give the laptop a fixed LAN IP
 
 Your phone needs an address that doesn't change.
 
@@ -219,7 +170,7 @@ Set-DnsClientServerAddress -InterfaceAlias "Wi-Fi" -ServerAddresses 192.168.1.1,
 To undo it:
 `Set-NetIPInterface -InterfaceAlias "Wi-Fi" -Dhcp Enabled; Set-DnsClientServerAddress -InterfaceAlias "Wi-Fi" -ResetServerAddresses`.
 
-## 7. Open the firewall for the API (Admin)
+## 6. Open the firewall for the API (Admin)
 
 Mark your home network as **Private**, then allow port 3000 on private networks
 and from Tailscale only:
@@ -232,12 +183,12 @@ New-NetFirewallRule -DisplayName "DSA Tracker API (LAN)" -Direction Inbound -Pro
 New-NetFirewallRule -DisplayName "DSA Tracker API (Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow -RemoteAddress 100.64.0.0/10
 ```
 
-Don't open ports 5432 (Postgres) or 11434 (Ollama), and don't set `OLLAMA_HOST`.
-The API talks to both over localhost, so only port 3000 needs to be reachable.
+Don't open port 5432 (Postgres). The API talks to it over localhost, so only port
+3000 needs to be reachable.
 
 To check from the phone, open `http://<laptop-ip>:3000/health` in its browser.
 
-## 8. Start everything at boot (Admin)
+## 7. Start everything at boot (Admin)
 
 This uses **Task Scheduler** rather than `pm2-windows-startup` or
 `pm2-installer`, which have been unreliable on recent Windows and Node
@@ -249,41 +200,32 @@ cd $HOME\Dsa-Tracker
 .\scripts\windows\install-startup-task.ps1
 ```
 
-This registers two tasks. Both run at startup as your user, without storing
-your password, so they use your `~\.ollama` models and `~\.pm2` process list:
+This registers two tasks that run as your user, without storing your
+password, so the API uses your `~\.pm2` process list:
 
 | Task | When | What |
 |---|---|---|
-| **DSA Tracker Ollama** | at boot | `scripts\windows\ollama-serve.ps1`: runs `ollama serve`; exits quietly if port 11434 is already in use |
-| **DSA Tracker API** | boot + 45 s | `scripts\windows\boot.ps1`: waits for Postgres and Ollama, then `pm2 resurrect` |
+| **DSA Tracker API** | boot + 45 s | `scripts\windows\boot.ps1`: waits for Postgres, then `pm2 resurrect` |
+| **DSA Tracker Backup** | daily, 03:00 | `scripts\windows\backup.ps1`: see [Backups](#backups-and-restoring) |
 
-The script also:
-
-- Sets both tasks to *normal* priority. Task Scheduler's default is below
-  normal, which makes Ollama noticeably slower.
-- Restarts a task up to 5 times if it fails.
-- Turns off the Ollama tray app's auto-start, as explained in step 3. Pass
-  `-KeepOllamaTray` to leave the tray app alone.
-- Removes the single "DSA Tracker" task from older versions of this guide.
+The API task restarts up to 5 times if it fails. The script also removes the "DSA Tracker"
+and "DSA Tracker Ollama" tasks from older versions of this guide. Ollama is no
+longer used, so you can uninstall it: `winget uninstall Ollama.Ollama`.
 
 Test it without rebooting, then reboot and test again:
 
 ```powershell
 pm2 kill
-Start-ScheduledTask -TaskName "DSA Tracker Ollama"
 Start-ScheduledTask -TaskName "DSA Tracker API"
 Start-Sleep 30
 .\scripts\windows\check.ps1
 ```
 
-Logs are in `logs\boot.log` (API task) and `logs\ollama.err.log` (Ollama writes
-its log to stderr). To see the tasks: `Get-ScheduledTask -TaskName "DSA Tracker*" | Get-ScheduledTaskInfo`.
+The log is `logs\boot.log`. To see the tasks:
+`Get-ScheduledTask -TaskName "DSA Tracker*" | Get-ScheduledTaskInfo`. To remove them:
+`Unregister-ScheduledTask -TaskName "DSA Tracker*" -Confirm:$false`.
 
-To remove them:
-`Unregister-ScheduledTask -TaskName "DSA Tracker Ollama","DSA Tracker API" -Confirm:$false`.
-Then turn the tray app back on (step 3) if you want it.
-
-## 9. Keep the laptop awake when plugged in (Admin)
+## 8. Keep the laptop awake when plugged in (Admin)
 
 ```powershell
 powercfg /change standby-timeout-ac 0         # never sleep on AC power
@@ -304,7 +246,7 @@ Also worth doing:
 - In Device Manager, on the Wi-Fi adapter's Power Management tab, untick
   "Allow the computer to turn off this device to save power".
 
-## 10. Tailscale (reach it away from home)
+## 9. Tailscale (reach it away from home)
 
 1. Install Tailscale on the laptop (step 1) and sign in: `tailscale up`, or use
    the tray icon. Tailscale runs as a Windows service, so it works at boot.
@@ -316,33 +258,25 @@ Also worth doing:
    ```
 
    MagicDNS also gives it a name, such as `http://my-laptop:3000`. The firewall
-   rule from step 7 already allows the 100.64.0.0/10 range.
+   rule from step 6 already allows the 100.64.0.0/10 range.
 
-## 11. Point the phone app at the laptop
+## 10. Point the phone app at the laptop
 
-On the machine where you run Expo (for example your Mac), edit `mobile/.env`:
+Install the APK from the repo's **Releases** page. On the login screen, tap
+**Server**, enter the laptop's address, tap **Test connection**, then **Save**:
 
-```bash
-# At home only:
-EXPO_PUBLIC_API_URL=http://192.168.1.50:3000
-# Or from anywhere, with Tailscale on the phone:
-# EXPO_PUBLIC_API_URL=http://100.101.102.103:3000
-```
+- From anywhere, with Tailscale on the phone: `http://100.101.102.103:3000`
+- At home only: `http://192.168.1.50:3000`
 
-Then restart Expo with a clear cache so the new value is picked up:
+The Tailscale address works both at home and away, so it's the simplest single
+choice if you keep Tailscale on. You can change it later in Settings without
+reinstalling the app.
 
-```bash
-cd mobile && npx expo start -c
-```
+The API uses plain HTTP, and the app allows that. Traffic over Tailscale is
+encrypted anyway; on home Wi-Fi it is not.
 
-`EXPO_PUBLIC_*` values are compiled into the JavaScript bundle, so restart Expo
-whenever you change them. The Tailscale address works both at home and away, so
-it's the simplest single choice if you always keep Tailscale on.
-
-The API uses plain HTTP. Expo Go allows that. For a standalone build later,
-Android needs cleartext traffic allowed for this host, and iOS needs an App
-Transport Security exception. Alternatively, put the API behind HTTPS with
-`tailscale serve`.
+When developing with Expo, `EXPO_PUBLIC_API_URL` in `mobile/.env` sets the default
+address.
 
 ---
 
@@ -354,11 +288,58 @@ cd $HOME\Dsa-Tracker
 .\scripts\windows\check.ps1
 ```
 
-This runs `git pull --ff-only`, `npm ci`, `prisma generate`,
+This backs up the database first, then runs `git pull --ff-only`, `npm ci`, `prisma generate`,
 `prisma migrate deploy` and `prisma db seed`, then rebuilds. It restarts the
 API with `pm2 startOrReload` and `pm2 save`, hands pm2 to the startup task, and
 runs a health check. It refuses to run if
 tracked files have local edits. `.env` is untracked, so it's never touched.
+
+## Backups and restoring
+
+The **DSA Tracker Backup** task (step 7) saves the whole database every day at
+03:00. If the laptop was off, it runs when it's next on. The newest 14 backups are
+kept in `%USERPROFILE%\DSA-Tracker-Backups`, and every run is noted in
+`logs\backup.log`. `update.ps1` also makes a backup before it changes anything.
+
+A backup on the same disk doesn't help if the disk dies. Point it at a synced or
+external folder in `.env`:
+
+```powershell
+BACKUP_DIR="C:\Users\you\OneDrive\DSA-Tracker-Backups"
+```
+
+Back up now: `.\scripts\windows\backup.ps1`
+
+**Restore.** This goes into a new database first, so nothing is lost if something
+goes wrong. Use your own version number, password and file name:
+
+```powershell
+cd $HOME\Dsa-Tracker
+pm2 stop dsa-tracker-api
+$bin = "C:\Program Files\PostgreSQL\16\bin"
+$file = "$HOME\DSA-Tracker-Backups\dsatracker-20270102-030000.dump"
+
+# 1. Restore into a new, empty database
+& "$bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE dsatracker_restored OWNER dsa;"
+& "$bin\pg_restore.exe" -U dsa -h localhost -d dsatracker_restored --no-owner --exit-on-error $file
+
+# 2. Check it: this should print the number of problems you had
+& "$bin\psql.exe" -U dsa -h localhost -d dsatracker_restored -c 'SELECT count(*) FROM \"Problem\";'
+
+# 3. Swap the names. The old database is kept as dsatracker_old
+& "$bin\psql.exe" -U postgres -h localhost -c "ALTER DATABASE dsatracker RENAME TO dsatracker_old;"
+& "$bin\psql.exe" -U postgres -h localhost -c "ALTER DATABASE dsatracker_restored RENAME TO dsatracker;"
+
+# 4. Bring the schema up to date and start again
+npx prisma migrate deploy
+pm2 restart dsa-tracker-api
+.\scripts\windows\check.ps1
+```
+
+On a **new laptop**, do steps 1 to 3 of this guide, then the restore above.
+
+With Docker (option B), install the Postgres tools on Windows as well, so
+`pg_dump` is available; the script connects to the container over localhost.
 
 ## Troubleshooting
 
@@ -370,7 +351,7 @@ cd $HOME\Dsa-Tracker
 ```
 
 It prints PASS or FAIL for each of these, in order: Node, Postgres connection,
-migrations, the pm2 process, `/health`, Ollama, the model, and `/ai/status`.
+migrations, the pm2 process, `/health` and the latest backup.
 Each FAIL line says what to run.
 
 **pm2 and the API:**
@@ -382,28 +363,14 @@ pm2 restart dsa-tracker-api --update-env       # after editing .env
 Get-Content .\logs\boot.log -Tail 30           # what the boot task did
 ```
 
-**Ollama:**
-
-```powershell
-curl.exe http://localhost:11434/api/tags       # lists installed models; an error = Ollama not running
-ollama list
-Get-Content .\logs\ollama.err.log -Tail 30     # server log when started by the boot task
-Start-ScheduledTask -TaskName "DSA Tracker Ollama"
-```
-
-Use `curl.exe`, not `curl`. In Windows PowerShell 5.1, `curl` is an alias for
-`Invoke-WebRequest`, which behaves differently.
-
-**Which backend is the phone using?** The phone talks to whatever backend
-`EXPO_PUBLIC_API_URL` in `mobile/.env` points at. That value is baked in when
-Expo starts.
+**Which server is the phone using?** Open Settings in the app. "Test connection"
+says whether it answers.
 
 - **Pointed at the laptop:** backend changes you make on the Mac don't reach the
   phone until you commit, push, and run `.\scripts\windows\update.ps1` on the
   laptop.
-- **To test Mac changes right away:** point `mobile/.env` at the Mac
-  temporarily (`EXPO_PUBLIC_API_URL=http://<mac-ip>:3000`), run `npm run dev` on
-  the Mac, and restart Expo with `npx expo start -c`. Switch back afterwards.
+- **To test Mac changes right away:** run `npm run dev` on the Mac and change the
+  server address in the app to `http://<mac-ip>:3000`. Switch back afterwards.
   The two backends have separate databases, so problems you log against one
   don't show up in the other.
 
@@ -414,12 +381,9 @@ PSScriptAnalyzer if it's installed.
 
 | Symptom | Check |
 |---|---|
-| Phone can't connect | `/health` from the phone's browser; `Get-NetConnectionProfile` (must be Private); firewall rule; same Wi-Fi; correct IP in `mobile/.env`; restart Expo with `-c` |
+| Phone can't connect | `/health` from the phone's browser; `Get-NetConnectionProfile` (must be Private); firewall rule; same Wi-Fi; correct address in the app (Settings > Server > Test connection) |
 | `EADDRINUSE` in logs | Something else is on port 3000: `Get-NetTCPConnection -LocalPort 3000` |
-| AI answers say "Smart rules" | Ollama is down or the model isn't pulled: `ollama list`, `curl.exe http://localhost:11434/api/tags`; the app's AI tab shows the provider status. Also check `AI_PROVIDER=ollama` in `.env`, then `pm2 restart dsa-tracker-api --update-env` |
-| Ollama tray app shows an error at login | Port 11434 is already used by the boot task: turn off the tray auto-start (step 3) |
-| API stops when you sign out | Run `install-startup-task.ps1` (step 8), then `start.ps1` again |
-| AI is very slow | Use a 3B model, or raise `OLLAMA_TIMEOUT_MS`; the first request after boot loads the model (slow) |
+| API stops when you sign out | Run `install-startup-task.ps1` (step 7), then `start.ps1` again |
 | `P1001: Can't reach database` | `Get-Service postgresql*`; check DATABASE_URL in `.env` |
 | `npm ci` fails with EPERM | The API is holding files open: `pm2 stop dsa-tracker-api`, then retry (update.ps1 does this) |
 | Nothing after reboot | `Get-Content .\logs\boot.log -Tail 50`; `Get-ScheduledTask -TaskName "DSA Tracker*" \| Get-ScheduledTaskInfo` (LastTaskResult 0 = ok) |

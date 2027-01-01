@@ -1,7 +1,7 @@
 import { Prisma, RevisionRating } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { HttpError, notFound } from '../lib/errors';
-import { addDays } from '../lib/dates';
+import { addDays, DAY_MS, dayKey } from '../lib/dates';
 import { CompleteRevisionInput } from '../schemas';
 import { firstReviewDate, nextConfidence, nextInterval, ratingFromConfidence, LADDER } from './srs';
 
@@ -13,8 +13,8 @@ type Tx = Prisma.TransactionClient;
  * problem doesn't exist or belongs to someone else.
  */
 export async function lockOwnedProblem(tx: Tx, problemId: string, userId: string) {
-  const rows = await tx.$queryRaw<{ id: string; dateSolved: Date; confidence: number }[]>`
-    SELECT id, "dateSolved", confidence FROM "Problem"
+  const rows = await tx.$queryRaw<{ id: string; dateSolved: Date | null; confidence: number | null; leetcodeNumber: number | null }[]>`
+    SELECT id, "dateSolved", confidence, "leetcodeNumber" FROM "Problem"
     WHERE id = ${problemId} AND "userId" = ${userId}
     FOR UPDATE`;
   if (rows.length === 0) throw notFound('Problem');
@@ -35,8 +35,8 @@ export async function ensurePendingRevision(tx: Tx, problemId: string, scheduled
 }
 
 /** First review for a freshly logged/flagged problem. */
-export const scheduleFirstReview = (tx: Tx, problemId: string, dateSolved: Date) =>
-  ensurePendingRevision(tx, problemId, firstReviewDate(dateSolved));
+export const scheduleFirstReview = (tx: Tx, problemId: string, dateSolved: Date | null) =>
+  ensurePendingRevision(tx, problemId, firstReviewDate(dateSolved ?? new Date()));
 
 export async function addToRevision(problemId: string, userId: string, dueInDays: number) {
   return prisma.$transaction(async (tx) => {
@@ -57,6 +57,36 @@ export async function removeFromRevision(problemId: string, userId: string) {
 }
 
 /**
+ * How many reviews are still asked for today: the daily limit minus those
+ * already finished today, in the user's own calendar day.
+ */
+export async function reviewAllowance(userId: string, now = new Date()) {
+  const [user, recent] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { dailyReviewLimit: true, timeZone: true } }),
+    prisma.revision.findMany({
+      where: { completed: true, completedAt: { gte: new Date(now.getTime() - 2 * DAY_MS) }, problem: { userId } },
+      select: { completedAt: true },
+    }),
+  ]);
+  if (!user) throw notFound('User');
+  const today = dayKey(now, user.timeZone);
+  const completedToday = recent.filter((r) => dayKey(r.completedAt!, user.timeZone) === today).length;
+  return { limit: user.dailyReviewLimit, completedToday, remainingToday: Math.max(0, user.dailyReviewLimit - completedToday) };
+}
+
+const easyPending = (userId: string) => ({ completed: false, problem: { userId, difficulty: 'EASY' as const } });
+export const countEasyPending = (userId: string) => prisma.revision.count({ where: easyPending(userId) });
+
+/** Takes every Easy problem out of the queue. Problems and finished reviews stay. */
+export async function clearEasyReviews(userId: string) {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.revision.deleteMany({ where: easyPending(userId) });
+    await tx.problem.updateMany({ where: { userId, difficulty: 'EASY', needsRevision: true }, data: { needsRevision: false } });
+    return count;
+  });
+}
+
+/**
  * Completes a pending revision and schedules the next one, inside an
  * existing transaction. The conditional update (completed = false) makes a
  * second, concurrent completion of the same revision fail with 409 instead
@@ -65,7 +95,7 @@ export async function removeFromRevision(problemId: string, userId: string) {
 export async function completeRevisionInTx(
   tx: Tx,
   revision: { id: string; problemId: string; intervalDays: number },
-  currentConfidence: number,
+  currentConfidence: number | null,
   input: CompleteRevisionInput,
   now: Date = new Date(),
 ) {

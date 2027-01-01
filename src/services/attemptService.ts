@@ -1,6 +1,6 @@
 import { prisma } from '../lib/prisma';
 import { notFound } from '../lib/errors';
-import { CreateAttemptInput } from '../schemas';
+import { CreateAttemptInput, UpdateAttemptInput } from '../schemas';
 import { completeRevisionInTx, lockOwnedProblem } from './revisionService';
 
 /**
@@ -56,6 +56,21 @@ export async function listAttempts(problemId: string, userId: string) {
   const problem = await prisma.problem.findFirst({ where: { id: problemId, userId }, select: { id: true } });
   if (!problem) throw notFound('Problem');
   return prisma.problemAttempt.findMany({ where: { problemId }, orderBy: { attemptedAt: 'desc' } });
+}
+
+/** Fills in details; the newest attempt's confidence is also the problem's. */
+export async function updateAttempt(problemId: string, attemptId: string, userId: string, input: UpdateAttemptInput) {
+  return prisma.$transaction(async (tx) => {
+    await lockOwnedProblem(tx, problemId, userId);
+    const newest = await tx.problemAttempt.findFirst({ where: { problemId }, orderBy: { attemptedAt: 'desc' }, select: { id: true } });
+    const exists = await tx.problemAttempt.findFirst({ where: { id: attemptId, problemId }, select: { id: true } });
+    if (!exists) throw notFound('Attempt');
+    const attempt = await tx.problemAttempt.update({ where: { id: attemptId }, data: input });
+    if (input.confidence !== undefined && newest?.id === attemptId) {
+      await tx.problem.update({ where: { id: problemId }, data: { confidence: input.confidence } });
+    }
+    return attempt;
+  });
 }
 
 export async function deleteAttempt(problemId: string, attemptId: string, userId: string) {

@@ -1,14 +1,18 @@
 <#
 .SYNOPSIS
-  Pull the latest code and redeploy: git pull, npm ci, prisma generate + migrate deploy, seed, build, pm2 restart.
+  Back up the database, pull the latest code and redeploy: git pull, npm ci, prisma generate + migrate deploy, seed, build, pm2 restart.
 #>
 . "$PSScriptRoot\common.ps1"
 $pm2 = Get-Pm2
+
+& "$PSScriptRoot\backup.ps1"
 
 Write-Step 'Pulling latest code'
 $dirty = (& git status --porcelain --untracked-files=no)
 if ($dirty) { throw "There are local changes to tracked files. Commit or discard them first:`n$dirty" }
 Invoke-Native git @('pull', '--ff-only')
+
+Disable-OllamaProvider
 
 Write-Step 'Installing dependencies (npm ci)'
 # Stop the API first so Windows does not lock files inside node_modules (Prisma engine DLL).

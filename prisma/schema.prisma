@@ -1,6 +1,7 @@
 // DSA Tracker — Prisma schema
-// Postgres. Manual problem entry, no auto-scraping.
-// AI recommendations use pure LLM + web search (no knowledge graph tables needed).
+// Postgres.
+// Solves come from the app, LeetCode, solution repos and Commit45 ticks; see
+// services/solves.ts for how they are merged without duplicates.
 
 generator client {
   provider = "prisma-client-js"
@@ -22,8 +23,22 @@ model User {
   passwordHash String
   createdAt    DateTime @default(now())
 
-  problems  Problem[]
-  goals     Goal[]
+  // Public usernames to sync from (no passwords or cookies, ever).
+  leetcodeUsername String?
+  githubUsername   String?
+  // Calendar days for "same-day" solves and review spreading.
+  timeZone         String        @default("Asia/Kolkata")
+  // Which synced or ticked solves join the review queue, and how many reviews
+  // a day to ask for. Problems logged by hand have their own toggle.
+  syncedReviews    SyncedReviews @default(MEDIUM_HARD)
+  dailyReviewLimit Int           @default(5)
+
+  problems          Problem[]
+  goals             Goal[]
+  syncStates        SyncState[]
+  solveEvents       SolveEvent[]
+  solutionRepos     SolutionRepo[]
+  challengeProblems ChallengeProblem[]
 }
 
 // ---------------------------------------------------------------------------
@@ -32,20 +47,20 @@ model User {
 // ---------------------------------------------------------------------------
 
 model Topic {
-  id       String   @id @default(cuid())
-  name     String   @unique   // "Array", "Linked List", "Trees", "Graphs", "DP"...
+  id   String @id @default(cuid())
+  name String @unique // "Array", "Linked List", "Trees", "Graphs", "DP"...
 
-  patterns    PatternTopic[]
-  problems    ProblemTopic[]
-  goals       Goal[]
+  patterns PatternTopic[]
+  problems ProblemTopic[]
+  goals    Goal[]
 }
 
 model Pattern {
-  id       String   @id @default(cuid())
-  name     String   @unique   // "Two Pointer", "Sliding Window", "Backtracking"...
+  id   String @id @default(cuid())
+  name String @unique // "Two Pointer", "Sliding Window", "Backtracking"...
 
-  topics    PatternTopic[]
-  problems  ProblemPattern[]
+  topics   PatternTopic[]
+  problems ProblemPattern[]
 }
 
 // A pattern can span multiple topics (e.g. "Two Pointer" applies to both
@@ -54,15 +69,77 @@ model PatternTopic {
   topicId   String
   patternId String
 
-  topic     Topic   @relation(fields: [topicId], references: [id], onDelete: Cascade)
-  pattern   Pattern @relation(fields: [patternId], references: [id], onDelete: Cascade)
+  topic   Topic   @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  pattern Pattern @relation(fields: [patternId], references: [id], onDelete: Cascade)
 
   @@id([topicId, patternId])
 }
 
 // ---------------------------------------------------------------------------
-// PROBLEM LOG — fully manual entry
+// KNOWN PROBLEMS AND LISTS — shared by all users, never deleted by the seed.
+// A problem can belong to several lists (NeetCode 150, and others later).
 // ---------------------------------------------------------------------------
+
+model CatalogProblem {
+  id             String      @id @default(cuid())
+  title          String
+  difficulty     Difficulty? // null when the source doesn't say
+  leetcodeNumber Int?        @unique
+  leetcodeSlug   String?     @unique
+  neetcodeSlug   String?     @unique
+  tufSlug        String?     @unique // takeUforward; may have no LeetCode version
+  isPremium      Boolean     @default(false) // LeetCode Premium
+  tags           String[]    @default([]) // LeetCode topic tags
+  createdAt      DateTime    @default(now())
+
+  listItems         ProblemListItem[]
+  problems          Problem[]
+  challengeProblems ChallengeProblem[]
+}
+
+model ProblemList {
+  id     String  @id @default(cuid())
+  slug   String  @unique // "neetcode-150"
+  name   String
+  source String? // where the list was taken from
+
+  items ProblemListItem[]
+}
+
+model ProblemListItem {
+  id               String @id @default(cuid())
+  listId           String
+  catalogProblemId String
+  topic            String // the list's own topic name
+  topicOrder       Int
+  position         Int // roadmap order over the whole list
+
+  list    ProblemList    @relation(fields: [listId], references: [id], onDelete: Cascade)
+  problem CatalogProblem @relation(fields: [catalogProblemId], references: [id], onDelete: Cascade)
+
+  @@unique([listId, catalogProblemId])
+  @@index([listId, position])
+}
+
+// ---------------------------------------------------------------------------
+// PROBLEM LOG — one row per problem a user has solved. Synced solves leave
+// time, confidence and solvedAlone null ("needs details") instead of guessing.
+// ---------------------------------------------------------------------------
+
+enum SyncedReviews {
+  ALL
+  MEDIUM_HARD // problems with no known difficulty count as medium
+  NONE
+}
+
+enum SolveSource {
+  MANUAL
+  LEETCODE
+  GITHUB_REPO
+  LIST // "mark solved" on a problem list
+  PAST // bulk-selected as solved some time in the past
+  COMMIT45
+}
 
 enum Difficulty {
   EASY
@@ -71,25 +148,30 @@ enum Difficulty {
 }
 
 model Problem {
-  id              String     @id @default(cuid())
-  userId          String
-  leetcodeNumber  Int
-  title           String
-  difficulty      Difficulty
-  timeTakenMins   Int
-  dateSolved      DateTime
-  solvedAlone     Boolean          // true = "Without hints"
-  notes           String?
-  needsRevision   Boolean    @default(false)
-  confidence      Int              // 1-5
-  createdAt       DateTime   @default(now())
+  id               String      @id @default(cuid())
+  userId           String
+  catalogProblemId String?
+  source           SolveSource @default(MANUAL)
+  leetcodeNumber   Int? // null: no LeetCode version
+  title            String
+  difficulty       Difficulty?
+  timeTakenMins    Int?
+  dateSolved       DateTime? // null: solved in the past, date unknown
+  solvedAlone      Boolean? // true = "Without hints"
+  notes            String?
+  needsRevision    Boolean     @default(false)
+  confidence       Int? // 1-5
+  createdAt        DateTime    @default(now())
 
   user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   topics    ProblemTopic[]
   patterns  ProblemPattern[]
   revisions Revision[]
   attempts  ProblemAttempt[]
+  catalog   CatalogProblem?  @relation(fields: [catalogProblemId], references: [id], onDelete: SetNull)
+  events    SolveEvent[]
 
+  @@index([userId, catalogProblemId])
   @@index([userId])
   @@index([leetcodeNumber])
   @@index([userId, leetcodeNumber])
@@ -99,16 +181,18 @@ model Problem {
 // A later re-solve of an already-logged problem. The Problem row keeps the
 // first solve; each re-attempt is recorded here and counts toward streaks.
 model ProblemAttempt {
-  id            String   @id @default(cuid())
+  id            String      @id @default(cuid())
   problemId     String
+  source        SolveSource @default(MANUAL)
   attemptedAt   DateTime
-  timeTakenMins Int
-  solvedAlone   Boolean
-  confidence    Int              // 1-5
+  timeTakenMins Int?
+  solvedAlone   Boolean?
+  confidence    Int? // 1-5
   notes         String?
-  createdAt     DateTime @default(now())
+  createdAt     DateTime    @default(now())
 
-  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  problem Problem      @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  events  SolveEvent[]
 
   @@index([problemId, attemptedAt])
 }
@@ -141,7 +225,7 @@ model Goal {
   id          String   @id @default(cuid())
   userId      String
   topicId     String
-  targetCount Int              // e.g. 70 for "Arrays"
+  targetCount Int // e.g. 70 for "Arrays"
   createdAt   DateTime @default(now())
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -165,18 +249,99 @@ enum RevisionRating {
 }
 
 model Revision {
-  id            String          @id @default(cuid())
-  problemId     String
-  scheduledFor  DateTime
-  intervalDays  Int                       // 1, 3, 7, 14, 30...
-  completed     Boolean         @default(false)
-  completedAt   DateTime?
-  rating        RevisionRating?           // set on completion
-  createdAt     DateTime        @default(now())
+  id           String          @id @default(cuid())
+  problemId    String
+  scheduledFor DateTime
+  intervalDays Int // 1, 3, 7, 14, 30...
+  completed    Boolean         @default(false)
+  completedAt  DateTime?
+  rating       RevisionRating? // set on completion
+  createdAt    DateTime        @default(now())
 
   problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
 
   @@index([problemId])
   @@index([scheduledFor])
   @@index([problemId, completed])
+}
+
+// ---------------------------------------------------------------------------
+// SYNC
+// ---------------------------------------------------------------------------
+
+// One row per outside solve that has been handled (a LeetCode submission, a
+// commit, a Commit45 tick). Makes every sync repeatable without duplicates, and
+// stays behind when the log entry is deleted so a sync doesn't bring it back.
+model SolveEvent {
+  id         String      @id @default(cuid())
+  userId     String
+  source     SolveSource
+  externalId String
+  problemId  String?
+  attemptId  String?
+  solvedAt   DateTime? // when the source says it was solved
+  created    Boolean     @default(false) // this event created the log entry
+  createdAt  DateTime    @default(now())
+
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem?        @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  attempt ProblemAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, source, externalId])
+  @@index([problemId])
+}
+
+// Latest public stats per source, with when they were fetched.
+model SyncState {
+  id            String    @id @default(cuid())
+  userId        String
+  source        String // "leetcode" | "github"
+  data          Json?
+  lastAttemptAt DateTime?
+  lastSuccessAt DateTime?
+  lastError     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, source])
+}
+
+// GitHub repos that NeetCode's GitHub Sync or TUFHub push solutions to.
+model SolutionRepo {
+  id            String    @id @default(cuid())
+  userId        String
+  fullName      String // "owner/repo"
+  kind          String? // "neetcode" | "tufhub", detected from commits
+  lastCommitSha String?
+  solvesFound   Int       @default(0)
+  lastSyncedAt  DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fullName])
+}
+
+// ---------------------------------------------------------------------------
+// COMMIT45 — problems the user pasted for each day, ticked off by hand or by
+// a TUFHub commit.
+// ---------------------------------------------------------------------------
+
+model ChallengeProblem {
+  id               String    @id @default(cuid())
+  userId           String
+  challenge        String    @default("commit45")
+  day              Int // 1-45
+  position         Int
+  title            String
+  url              String?
+  catalogProblemId String?
+  solvedAt         DateTime?
+  createdAt        DateTime  @default(now())
+
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  catalog CatalogProblem? @relation(fields: [catalogProblemId], references: [id], onDelete: SetNull)
+
+  @@index([userId, challenge, day])
 }

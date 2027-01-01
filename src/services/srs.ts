@@ -48,8 +48,9 @@ export function ratingFromConfidence(confidence: number): Rating {
  * New problem confidence after a review. An explicit 1-5 score wins;
  * otherwise AGAIN lowers it, EASY raises it, HARD/GOOD keep it.
  */
-export function nextConfidence(current: number, rating: Rating, explicit?: number): number {
+export function nextConfidence(current: number | null, rating: Rating, explicit?: number): number | null {
   if (explicit !== undefined) return explicit;
+  if (current === null) return null; // never scored: a rating alone doesn't set it
   const clamp = (n: number) => Math.min(5, Math.max(1, n));
   switch (rating) {
     case 'AGAIN': return clamp(current - 1);

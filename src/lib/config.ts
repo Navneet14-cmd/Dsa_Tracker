@@ -64,6 +64,10 @@ export const config = {
   AI_RATE_LIMIT_WINDOW_MS: int('AI_RATE_LIMIT_WINDOW_MS', 60 * 60 * 1000),
   AI_RATE_LIMIT_MAX: int('AI_RATE_LIMIT_MAX', 30), // AI calls per user per window
 
+  // Sync. LeetCode and GitHub are read through their public APIs.
+  SYNC_INTERVAL_MINUTES: int('SYNC_INTERVAL_MINUTES', 30), // 0 = only on demand
+  GITHUB_TOKEN: process.env.GITHUB_TOKEN?.trim() || undefined, // optional, raises GitHub's limits
+
   // AI provider: rules (built-in, no model) | ollama (local) | anthropic (Claude).
   // Any failure of ollama/anthropic falls back to rules automatically.
   AI_PROVIDER: aiProvider as AiProviderName,

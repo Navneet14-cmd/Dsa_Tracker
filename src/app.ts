@@ -6,7 +6,7 @@ import { prisma } from './lib/prisma';
 import { asyncHandler } from './lib/errors';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { requireAuth } from './middleware/authMiddleware';
-import { createAiLimiter, createAuthLimiter } from './middleware/rateLimit';
+import { createAiLimiter, createAuthLimiter, createSyncLimiter } from './middleware/rateLimit';
 import { createAuthRouter } from './routes/authRoutes';
 import taxonomyRoutes from './routes/taxonomyRoutes';
 import problemRoutes from './routes/problemRoutes';
@@ -14,6 +14,10 @@ import dashboardRoutes from './routes/dashboardRoutes';
 import goalRoutes from './routes/goalRoutes';
 import revisionRoutes from './routes/revisionRoutes';
 import { createAiRouter } from './routes/aiRoutes';
+import { createTrackerRouter } from './routes/trackerRoutes';
+import { createSyncService, type SyncService } from './services/sync';
+import { createLeetCodeClient } from './services/sync/leetcode';
+import { createGithubClient } from './services/sync/github';
 import { createAiService, providerFromConfig, type AiService } from './services/ai';
 
 export interface AppOptions {
@@ -21,7 +25,13 @@ export interface AppOptions {
   aiRateLimitMax?: number;
   /** Inject an AI service (tests). Defaults to the provider chosen by AI_PROVIDER. */
   ai?: AiService;
+  /** Inject a sync service (tests). Defaults to the real LeetCode and GitHub. */
+  sync?: SyncService;
+  syncRateLimitMax?: number;
 }
+
+export const createDefaultSync = () =>
+  createSyncService({ leetcode: createLeetCodeClient(), github: createGithubClient(config.GITHUB_TOKEN) });
 
 function corsOptions(): CorsOptions {
   const origins = config.CORS_ORIGINS;
@@ -67,6 +77,9 @@ export function createApp(options: AppOptions = {}): Express {
   app.use('/revisions', requireAuth, revisionRoutes);
   const ai = options.ai ?? createAiService(providerFromConfig(config));
   app.use('/ai', requireAuth, createAiRouter(ai, aiLimiter));
+
+  app.use(['/home', '/settings', '/sync', '/lists', '/commit45'], requireAuth);
+  app.use(createTrackerRouter(options.sync ?? createDefaultSync(), createSyncLimiter(options.syncRateLimitMax ?? 30)));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getPatternsDashboard, getProgressDashboard } from '../controllers/dashboardController';
+import { getPatternsDashboard, getProgressDashboard, getTodayTally } from '../controllers/dashboardController';
 import { validate } from '../middleware/validate';
 import { asyncHandler } from '../lib/errors';
 import { TimeZoneQuery } from '../schemas';
@@ -8,6 +8,7 @@ import { TimeZoneQuery } from '../schemas';
 const router = Router();
 
 router.get('/progress', validate({ query: TimeZoneQuery }), asyncHandler(getProgressDashboard));
+router.get('/today', validate({ query: TimeZoneQuery }), asyncHandler(getTodayTally));
 router.get('/patterns', asyncHandler(getPatternsDashboard));
 
 export default router;

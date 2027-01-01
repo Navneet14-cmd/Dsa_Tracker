@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Health check for the Windows server. Prints PASS/FAIL for each step, in order:
-  Node, Postgres connection, migrations, pm2 process, /health, Ollama, model, /ai/status.
+  Node, Postgres connection, migrations, pm2 process, /health, recent backup.
   Exits with the number of failed checks (0 = all good).
 #>
 . "$PSScriptRoot\common.ps1"
@@ -25,8 +25,6 @@ function Get-Summary([string]$Text, [int]$Lines = 2) {
 
 $port = Get-EnvValue 'PORT'
 if (-not $port) { $port = '3000' }
-$model = Get-EnvValue 'OLLAMA_MODEL'
-if (-not $model) { $model = 'qwen2.5:7b' }
 $hasEnv = Test-Path -LiteralPath (Join-Path $RepoRoot '.env')
 $hasModules = Test-Path -LiteralPath (Join-Path $RepoRoot 'node_modules\.bin')
 
@@ -110,45 +108,15 @@ try {
     Write-Result '/health' $false "http://localhost:$port/health not reachable: $($_.Exception.Message)"
 }
 
-# 6. Ollama reachable
-$ollamaUp = $false
-try {
-    $tags = Invoke-RestMethod -Uri "http://localhost:$OllamaPort/api/tags" -TimeoutSec 5
-    $ollamaUp = $true
-    Write-Result 'Ollama reachable' $true "http://localhost:$OllamaPort ($(@($tags.models).Count) models)"
-} catch {
-    $hint = 'start it: Start-ScheduledTask -TaskName "DSA Tracker Ollama"'
-    if (-not (Get-OllamaExe)) { $hint = 'Ollama not installed (winget install --id Ollama.Ollama -e)' }
-    Write-Result 'Ollama reachable' $false "nothing on port $OllamaPort; $hint"
-}
-
-# 7. Configured model pulled
-if (-not $ollamaUp) {
-    Write-Result 'Model pulled' $false "$model (cannot check: Ollama not reachable)"
-} elseif (Test-OllamaModelInstalled $model) {
-    Write-Result 'Model pulled' $true $model
+# 6. Recent backup
+$backupDir = Get-EnvValue 'BACKUP_DIR'
+if (-not $backupDir) { $backupDir = Join-Path $env:USERPROFILE 'DSA-Tracker-Backups' }
+$newest = @(Get-ChildItem -Path (Join-Path $backupDir 'dsatracker-*.dump') -ErrorAction SilentlyContinue | Sort-Object Name -Descending) | Select-Object -First 1
+if (-not $newest) {
+    Write-Result 'Database backup' $false 'no backup yet (run .\scripts\windows\backup.ps1)'
 } else {
-    Write-Result 'Model pulled' $false "$model is not installed (ollama pull $model)"
-}
-
-# 8. /ai/status reports ollama
-$ai = Invoke-Capture 'node' @((Join-Path $PSScriptRoot 'ai-status.js'))
-if ($ai.Code -ne 0) {
-    Write-Result '/ai/status' $false (Get-Summary $ai.Output)
-} else {
-    try {
-        $s = $ai.Output | ConvertFrom-Json
-        $ok = ($s.provider -eq 'ollama') -and ($s.reachable -eq $true)
-        $detail = "provider $($s.provider), model $($s.model), reachable $($s.reachable)"
-        if ($s.provider -ne 'ollama') {
-            $detail = "$detail (set AI_PROVIDER=ollama in .env, then pm2 restart $ApiName --update-env)"
-        } elseif (-not $s.reachable) {
-            $detail = "$detail - $($s.detail)"
-        }
-        Write-Result '/ai/status' $ok $detail
-    } catch {
-        Write-Result '/ai/status' $false "unexpected response: $(Get-Summary $ai.Output)"
-    }
+    $age = [math]::Round(((Get-Date) - $newest.LastWriteTime).TotalHours)
+    Write-Result 'Database backup' ($age -le 50) "$($newest.Name), $age hours old"
 }
 
 Write-Host ''

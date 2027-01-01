@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { 
   View, 
   Text, 
@@ -9,8 +9,10 @@ import {
   RefreshControl,
   Alert,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
 import { api, deviceTimeZone } from '../services/api';
+import { refreshReminders } from '../lib/notifications';
+import { useApiData } from '../hooks/useApiData';
+import { Button, ErrorState, StaleBanner } from '../components/ui';
 import { theme } from '../config/theme';
 import RatingModal, { Rating } from '../components/RatingModal';
 
@@ -23,45 +25,27 @@ type UpcomingBuckets = {
 
 const EMPTY_UPCOMING: UpcomingBuckets = { today: [], tomorrow: [], thisWeek: [], later: [] };
 
-export default function RevisionScreen() {
-  const [dueRevisions, setDueRevisions] = useState<any[]>([]);
-  const [upcoming, setUpcoming] = useState<UpcomingBuckets>(EMPTY_UPCOMING);
+const problemName = (p: { leetcodeNumber: number | null; title: string }) =>
+  p.leetcodeNumber ? `#${p.leetcodeNumber} - ${p.title}` : p.title;
 
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+export default function RevisionScreen() {
+  const due = useApiData<{ revisions: any[]; limit?: number; completedToday?: number; remainingToday?: number }>('/revisions/due');
+  const later = useApiData<{ data: Partial<UpcomingBuckets> }>('/revisions/upcoming', { tz: deviceTimeZone() });
+  const [showAll, setShowAll] = useState(false);
+  const allDue = due.data?.revisions ?? [];
+  // Most overdue first, up to today's limit, until "show more" is tapped.
+  const dueRevisions = showAll ? allDue : allDue.slice(0, due.data?.remainingToday ?? allDue.length);
+  const hidden = allDue.length - dueRevisions.length;
+  const upcoming: UpcomingBuckets = { ...EMPTY_UPCOMING, ...(later.data?.data ?? {}) };
+  const error = due.error ?? later.error;
+
   const [isCompletingId, setIsCompletingId] = useState<string | null>(null);
   // The due revision whose rating picker is open
   const [ratingTarget, setRatingTarget] = useState<any | null>(null);
 
-  const fetchRevisions = async (showLoadingIndicator = false) => {
-    try {
-      if (showLoadingIndicator) setIsInitialLoading(true);
-      
-      const [dueResponse, upcomingResponse] = await Promise.all([
-        api.get('/revisions/due'),
-        api.get('/revisions/upcoming', { params: { tz: deviceTimeZone() } }),
-      ]);
-
-      setDueRevisions(dueResponse.data.revisions || []);
-      setUpcoming({ ...EMPTY_UPCOMING, ...(upcomingResponse.data.data || {}) });
-    } catch (error) {
-      console.error('[Fetch Revisions Error]:', error);
-    } finally {
-      setIsInitialLoading(false);
-      setIsRefreshing(false);
-    }
-  };
-
-  // Re-fetch revisions when screen gains focus
-  useFocusEffect(
-    useCallback(() => {
-      fetchRevisions(isInitialLoading);
-    }, [])
-  );
-
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    fetchRevisions(false);
+  const refresh = () => {
+    due.refresh();
+    later.refresh();
   };
 
   const handleSelectRating = (rating: Rating) => {
@@ -75,7 +59,8 @@ export default function RevisionScreen() {
     try {
       await api.post(`/revisions/${id}/complete`, { rating });
       // Silent refresh to update lists (no blocking alert for smooth UX)
-      await fetchRevisions(false);
+      await Promise.all([due.reload(), later.reload()]);
+      refreshReminders().catch(() => {});
     } catch (error: any) {
       console.error('[Complete Revision Error]:', error);
       const apiMsg = error.response?.data?.message || 'Failed to complete revision.';
@@ -85,7 +70,7 @@ export default function RevisionScreen() {
     }
   };
 
-  const renderDifficultyBadge = (difficulty: string) => {
+  const renderDifficultyBadge = (difficulty: string | null) => {
     const diffColor = {
       EASY: theme.colors.success,
       MEDIUM: theme.colors.warning,
@@ -94,7 +79,7 @@ export default function RevisionScreen() {
 
     return (
       <Text style={[styles.difficultyText, { color: diffColor }]}>
-        [{difficulty}]
+        [{difficulty ?? 'UNRATED'}]
       </Text>
     );
   };
@@ -118,7 +103,7 @@ export default function RevisionScreen() {
         <View key={item.id} style={styles.upcomingCard}>
           <View style={styles.upcomingInfo}>
             <Text style={styles.upcomingTitle}>
-              #{item.problem.leetcodeNumber} - {item.problem.title}
+              {problemName(item.problem)}
             </Text>
             <View style={styles.upcomingMetadata}>
               {renderDifficultyBadge(item.problem.difficulty)}
@@ -136,7 +121,10 @@ export default function RevisionScreen() {
     });
   };
 
-  if (isInitialLoading) {
+  // A failed load is an error, never "all caught up".
+  if (!due.data && error) return <ErrorState error={error} onRetry={refresh} />;
+
+  if (!due.data) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -150,21 +138,23 @@ export default function RevisionScreen() {
         contentContainerStyle={styles.scrollContainer}
         refreshControl={
           <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
+            refreshing={due.refreshing || later.refreshing}
+            onRefresh={refresh}
             colors={[theme.colors.primary]}
             tintColor={theme.colors.primary}
           />
         }
       >
+        <StaleBanner error={error} savedAt={due.savedAt ?? later.savedAt} onRetry={refresh} />
+
         {/* Due Reviews Header */}
         <Text style={styles.sectionTitle}>Due for Review</Text>
 
-        {dueRevisions.length === 0 ? (
+        {allDue.length === 0 ? (
           <View style={styles.caughtUpCard}>
             <Text style={styles.caughtUpTitle}>🎉 All caught up!</Text>
             <Text style={styles.caughtUpSubtitle}>
-              No LeetCode problems due for spaced repetition today.
+              No problems are due for review right now.
             </Text>
           </View>
         ) : (
@@ -181,7 +171,7 @@ export default function RevisionScreen() {
               <View key={item.id} style={styles.dueCard}>
                 <View style={styles.dueHeader}>
                   <Text style={styles.dueProblemTitle}>
-                    #{item.problem.leetcodeNumber} - {item.problem.title}
+                    {problemName(item.problem)}
                   </Text>
                   {renderDifficultyBadge(item.problem.difficulty)}
                 </View>
@@ -214,6 +204,20 @@ export default function RevisionScreen() {
           })
         )}
 
+        {dueRevisions.length === 0 && hidden > 0 ? (
+          <View style={styles.caughtUpCard}>
+            <Text style={styles.caughtUpTitle}>Done for today</Text>
+            <Text style={styles.caughtUpSubtitle}>
+              You finished {due.data?.completedToday} of today's {due.data?.limit} reviews.
+            </Text>
+          </View>
+        ) : null}
+        {hidden > 0 ? (
+          <Button title={`Show ${hidden} more`} kind="secondary" onPress={() => setShowAll(true)} />
+        ) : showAll && allDue.length > (due.data?.remainingToday ?? allDue.length) ? (
+          <Button title="Show fewer" kind="secondary" onPress={() => setShowAll(false)} />
+        ) : null}
+
         {/* Upcoming Review Timeline */}
         <Text style={styles.sectionTitle}>Upcoming Schedule</Text>
         
@@ -232,7 +236,7 @@ export default function RevisionScreen() {
 
       <RatingModal
         visible={ratingTarget !== null}
-        title={ratingTarget ? `#${ratingTarget.problem.leetcodeNumber} - ${ratingTarget.problem.title}` : undefined}
+        title={ratingTarget ? problemName(ratingTarget.problem) : undefined}
         intervals={ratingTarget?.nextIntervals}
         onSelect={handleSelectRating}
         onCancel={() => setRatingTarget(null)}

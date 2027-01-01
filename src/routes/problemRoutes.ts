@@ -6,6 +6,7 @@ import {
   removeAttempt,
   createProblem,
   deleteProblem,
+  editAttempt,
   getProblemById,
   getProblemRevisionHistory,
   getProblems,
@@ -21,6 +22,7 @@ import {
   CreateProblemSchema,
   GetProblemsQuerySchema,
   IdParams,
+  UpdateAttemptSchema,
   UpdateProblemSchema,
 } from '../schemas';
 
@@ -41,6 +43,7 @@ router.delete('/:id/revision', validate({ params: IdParams }), asyncHandler(remo
 // Re-attempts of an already-logged problem
 router.get('/:id/attempts', validate({ params: IdParams }), asyncHandler(getAttempts));
 router.post('/:id/attempts', validate({ params: IdParams, body: CreateAttemptSchema }), asyncHandler(createAttempt));
+router.patch('/:id/attempts/:attemptId', validate({ params: AttemptParams, body: UpdateAttemptSchema }), asyncHandler(editAttempt));
 router.delete('/:id/attempts/:attemptId', validate({ params: AttemptParams }), asyncHandler(removeAttempt));
 
 export default router;
