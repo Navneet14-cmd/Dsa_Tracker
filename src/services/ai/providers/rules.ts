@@ -60,7 +60,7 @@ export const rulesProvider: AiProvider = {
   async studyPlan({ ctx, minutesAvailable, practice }) {
     const tasks: StudyTask[] = orderedRevisions(ctx).map((r) => ({
       type: 'REVISION',
-      description: `Review #${r.leetcodeNumber} ${r.title} (${r.daysOverdue} day${r.daysOverdue === 1 ? '' : 's'} overdue, confidence ${r.confidence}/5)`,
+      description: `Review #${r.leetcodeNumber} ${r.title} (${r.daysOverdue} day${r.daysOverdue === 1 ? '' : 's'} overdue, confidence ${r.confidence ?? '?'}/5)`,
       estMinutes: REVIEW_MINUTES[r.difficulty],
     }));
 

@@ -99,8 +99,17 @@ export const CreateProblemSchema = z.object({
 });
 export type CreateProblemInput = z.infer<typeof CreateProblemSchema>;
 
+/** Synced solves start with these empty, so an edit may leave them empty. */
 export const UpdateProblemSchema = z
-  .object(problemFields)
+  .object({
+    ...problemFields,
+    leetcodeNumber: problemFields.leetcodeNumber.nullable(),
+    difficulty: difficulty.nullable(),
+    timeTakenMins: problemFields.timeTakenMins.nullable(),
+    dateSolved: problemFields.dateSolved.nullable(),
+    solvedAlone: problemFields.solvedAlone.nullable(),
+    confidence: problemFields.confidence.nullable(),
+  })
   .partial()
   .refine((v) => Object.keys(v).length > 0, { error: 'No fields to update' });
 export type UpdateProblemInput = z.infer<typeof UpdateProblemSchema>;
@@ -114,6 +123,7 @@ export const GetProblemsQuerySchema = z.object({
   startDate: dateInput('startDate').optional(),
   endDate: dateInput('endDate').optional(),
   search: z.string().trim().max(200).optional(),
+  needsDetails: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 });
 export type GetProblemsQuery = z.infer<typeof GetProblemsQuerySchema>;
 
@@ -125,6 +135,12 @@ export const CreateAttemptSchema = z.object({
   notes: problemFields.notes,
 });
 export type CreateAttemptInput = z.infer<typeof CreateAttemptSchema>;
+
+/** Fills in the details of a synced re-solve. */
+export const UpdateAttemptSchema = CreateAttemptSchema.pick({ timeTakenMins: true, solvedAlone: true, confidence: true, notes: true })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, { error: 'No fields to update' });
+export type UpdateAttemptInput = z.infer<typeof UpdateAttemptSchema>;
 
 export const AttemptParams = z.object({ id: id('id'), attemptId: id('attemptId') });
 

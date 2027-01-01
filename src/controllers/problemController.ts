@@ -9,9 +9,11 @@ import {
   UpdateProblemInput,
   AddToRevisionSchema,
   CreateAttemptInput,
+  UpdateAttemptInput,
 } from '../schemas';
-import { deleteAttempt, listAttempts, logAttempt } from '../services/attemptService';
+import { deleteAttempt, listAttempts, logAttempt, updateAttempt } from '../services/attemptService';
 import { z } from 'zod';
+import { NEEDS_DETAILS_WHERE } from '../services/status';
 import {
   addToRevision,
   lockOwnedProblem,
@@ -103,7 +105,7 @@ export const createProblem = async (req: Request, res: Response) => {
 
 /** GET /problems */
 export const getProblems = async (req: Request, res: Response) => {
-  const { page, limit, topicId, patternId, difficulty, startDate, endDate, search } =
+  const { page, limit, topicId, patternId, difficulty, startDate, endDate, search, needsDetails } =
     req.query as unknown as GetProblemsQuery;
 
   const where: Prisma.ProblemWhereInput = { userId: req.userId! };
@@ -111,6 +113,7 @@ export const getProblems = async (req: Request, res: Response) => {
   if (topicId) where.topics = { some: { topicId } };
   if (patternId) where.patterns = { some: { patternId } };
   if (startDate || endDate) where.dateSolved = { gte: startDate, lte: endDate };
+  if (needsDetails) where.AND = NEEDS_DETAILS_WHERE;
   if (search) {
     where.OR = /^\d+$/.test(search)
       ? [{ leetcodeNumber: Number(search) }, { title: { contains: search, mode: 'insensitive' } }]
@@ -122,7 +125,7 @@ export const getProblems = async (req: Request, res: Response) => {
       where,
       skip: (page - 1) * limit,
       take: limit,
-      orderBy: [{ dateSolved: 'desc' }, { id: 'desc' }],
+      orderBy: [{ dateSolved: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }],
       include: { topics: problemInclude.topics, patterns: problemInclude.patterns },
     }),
     prisma.problem.count({ where }),
@@ -153,13 +156,15 @@ export const updateProblem = async (req: Request, res: Response) => {
 
   const problem = await prisma.$transaction(async (tx) => {
     const existing = await lockOwnedProblem(tx, id, userId);
-    if (input.leetcodeNumber !== undefined) await assertNotDuplicate(tx, userId, input.leetcodeNumber, id);
+    if (input.leetcodeNumber != null) await assertNotDuplicate(tx, userId, input.leetcodeNumber, id);
 
     const { topicIds, patternIds, needsRevision, ...fields } = input;
     await tx.problem.update({
       where: { id },
       data: {
         ...fields,
+        // A different number is a different problem.
+        ...(input.leetcodeNumber != null && input.leetcodeNumber !== existing.leetcodeNumber ? { catalogProblemId: null } : {}),
         ...(needsRevision !== undefined ? { needsRevision } : {}),
         ...(topicIds ? { topics: { deleteMany: {}, create: topicIds.map((topicId) => ({ topicId })) } } : {}),
         ...(patternIds ? { patterns: { deleteMany: {}, create: patternIds.map((patternId) => ({ patternId })) } } : {}),
@@ -254,6 +259,13 @@ export const createAttempt = async (req: Request, res: Response) => {
 export const getAttempts = async (req: Request, res: Response) => {
   const { id } = req.params as IdParams;
   res.status(200).json({ status: 'success', attempts: await listAttempts(id, req.userId!) });
+};
+
+/** PATCH /problems/:id/attempts/:attemptId */
+export const editAttempt = async (req: Request, res: Response) => {
+  const { id, attemptId } = req.params as unknown as { id: string; attemptId: string };
+  const attempt = await updateAttempt(id, attemptId, req.userId!, req.body as UpdateAttemptInput);
+  res.status(200).json({ status: 'success', attempt });
 };
 
 /** DELETE /problems/:id/attempts/:attemptId */

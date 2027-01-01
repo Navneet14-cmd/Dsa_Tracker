@@ -13,8 +13,8 @@ type Tx = Prisma.TransactionClient;
  * problem doesn't exist or belongs to someone else.
  */
 export async function lockOwnedProblem(tx: Tx, problemId: string, userId: string) {
-  const rows = await tx.$queryRaw<{ id: string; dateSolved: Date; confidence: number }[]>`
-    SELECT id, "dateSolved", confidence FROM "Problem"
+  const rows = await tx.$queryRaw<{ id: string; dateSolved: Date | null; confidence: number | null; leetcodeNumber: number | null }[]>`
+    SELECT id, "dateSolved", confidence, "leetcodeNumber" FROM "Problem"
     WHERE id = ${problemId} AND "userId" = ${userId}
     FOR UPDATE`;
   if (rows.length === 0) throw notFound('Problem');
@@ -35,8 +35,8 @@ export async function ensurePendingRevision(tx: Tx, problemId: string, scheduled
 }
 
 /** First review for a freshly logged/flagged problem. */
-export const scheduleFirstReview = (tx: Tx, problemId: string, dateSolved: Date) =>
-  ensurePendingRevision(tx, problemId, firstReviewDate(dateSolved));
+export const scheduleFirstReview = (tx: Tx, problemId: string, dateSolved: Date | null) =>
+  ensurePendingRevision(tx, problemId, firstReviewDate(dateSolved ?? new Date()));
 
 export async function addToRevision(problemId: string, userId: string, dueInDays: number) {
   return prisma.$transaction(async (tx) => {
@@ -65,7 +65,7 @@ export async function removeFromRevision(problemId: string, userId: string) {
 export async function completeRevisionInTx(
   tx: Tx,
   revision: { id: string; problemId: string; intervalDays: number },
-  currentConfidence: number,
+  currentConfidence: number | null,
   input: CompleteRevisionInput,
   now: Date = new Date(),
 ) {

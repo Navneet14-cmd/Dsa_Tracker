@@ -5,8 +5,8 @@
  * (the provider that actually produced it).
  */
 import { prisma } from '../../lib/prisma';
-import { HttpError, notFound } from '../../lib/errors';
-import { buildUserContext } from './context';
+import { HttpError, badRequest, notFound } from '../../lib/errors';
+import { buildUserContext, isDetailed } from './context';
 import { practicePicks, rankCandidates } from './analysis';
 import { rulesProvider } from './providers/rules';
 import { createOllamaProvider } from './providers/ollama';
@@ -72,6 +72,7 @@ async function loadJustSolved(userId: string, problemId: string): Promise<JustSo
     },
   });
   if (!p) throw notFound('Just-solved problem');
+  if (!isDetailed(p)) throw badRequest('Add the time, confidence and solved-alone details first.');
   return {
     leetcodeNumber: p.leetcodeNumber,
     title: p.title,

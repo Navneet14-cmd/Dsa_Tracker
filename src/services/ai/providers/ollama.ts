@@ -155,7 +155,7 @@ export function createOllamaProvider(opts: OllamaOptions): AiProvider {
           'problems from the list provided (use their numbers and titles), with a 5-minute break after about 50 ' +
           `minutes of work. The task minutes must add up to at most ${minutesAvailable}. Answer in JSON.`,
         `Time available: ${minutesAvailable} minutes.\n\n` +
-          `Overdue revisions (suggested minutes):\n${revisions.map((r) => `#${r.leetcodeNumber} ${r.title} (${r.difficulty}, ${r.daysOverdue} days overdue, confidence ${r.confidence}/5) - ${REVIEW_MINUTES[r.difficulty]} min`).join('\n') || 'None.'}\n\n` +
+          `Overdue revisions (suggested minutes):\n${revisions.map((r) => `#${r.leetcodeNumber} ${r.title} (${r.difficulty}, ${r.daysOverdue} days overdue, confidence ${r.confidence ?? '?'}/5) - ${REVIEW_MINUTES[r.difficulty]} min`).join('\n') || 'None.'}\n\n` +
           `Practice problems for weak areas:\n${practice.map((p) => `#${p.problem.number} ${p.problem.title} (${p.area}, ${p.problem.difficulty})`).join('\n') || 'None.'}\n\n` +
           describeContext(ctx),
         StudyPlanOutput,

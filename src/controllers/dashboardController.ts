@@ -3,7 +3,11 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { DAY_MS, dayKey } from '../lib/dates';
 import { TimeZoneQuery } from '../schemas';
+import { needsDetails } from '../services/status';
 import { avg, buildHeatmap, computeStreaks, pct, round1 } from '../services/stats';
+
+/** Synced solves leave details empty; only real answers count in averages. */
+const known = <T>(xs: (T | null)[]): T[] => xs.filter((x): x is T => x !== null);
 
 const groupAvg = (map: Map<string, number[]>, key: string) => avg(map.get(key) ?? []);
 
@@ -51,17 +55,20 @@ export const getProgressDashboard = async (req: Request, res: Response) => {
   const confidenceByTopic = new Map<string, number[]>();
   const perDay = new Map<string, number>();
   let solvedAlone = 0;
+  let unrated = 0; // no difficulty known (takeUforward-only problems)
 
   for (const p of problems) {
     if (p.difficulty === 'EASY') difficultyStats.easy++;
     else if (p.difficulty === 'MEDIUM') difficultyStats.medium++;
-    else difficultyStats.hard++;
-    timeByDifficulty[p.difficulty].push(p.timeTakenMins);
+    else if (p.difficulty === 'HARD') difficultyStats.hard++;
+    else unrated++;
+    if (p.difficulty && p.timeTakenMins !== null) timeByDifficulty[p.difficulty].push(p.timeTakenMins);
     if (p.solvedAlone) solvedAlone++;
     for (const { topicId } of p.topics) {
       if (!confidenceByTopic.has(topicId)) confidenceByTopic.set(topicId, []);
-      confidenceByTopic.get(topicId)!.push(p.confidence);
+      if (p.confidence !== null) confidenceByTopic.get(topicId)!.push(p.confidence);
     }
+    if (!p.dateSolved) continue; // solved in the past, date unknown
     const day = dayKey(p.dateSolved, tz);
     perDay.set(day, (perDay.get(day) ?? 0) + 1);
   }
@@ -102,10 +109,10 @@ export const getProgressDashboard = async (req: Request, res: Response) => {
         easy: avg(timeByDifficulty.EASY),
         medium: avg(timeByDifficulty.MEDIUM),
         hard: avg(timeByDifficulty.HARD),
-        overall: avg(problems.map((p) => p.timeTakenMins)),
+        overall: avg(known(problems.map((p) => p.timeTakenMins))),
       },
-      solvedAlonePct: pct(solvedAlone, problems.length),
-      avgConfidence: avg(problems.map((p) => p.confidence)),
+      solvedAlonePct: pct(solvedAlone, known(problems.map((p) => p.solvedAlone)).length),
+      avgConfidence: avg(known(problems.map((p) => p.confidence))),
       goalProgress: {
         goalsSet: withGoals.length,
         goalsMet: withGoals.filter((t) => t.solvedCount >= t.targetCount!).length,
@@ -113,6 +120,8 @@ export const getProgressDashboard = async (req: Request, res: Response) => {
       },
       revisionsDue,
       totalAttempts: attempts.length,
+      unratedCount: unrated,
+      needsDetailsCount: problems.filter(needsDetails).length,
     },
   });
 };
@@ -137,7 +146,7 @@ export const getTodayTally = async (req: Request, res: Response) => {
       select: { problemId: true, attemptedAt: true },
     }),
   ]);
-  const fresh = new Set(problems.filter((p) => dayKey(p.dateSolved, tz) === today).map((p) => p.id));
+  const fresh = new Set(problems.filter((p) => p.dateSolved && dayKey(p.dateSolved, tz) === today).map((p) => p.id));
   const again = new Set(attempts.filter((a) => dayKey(a.attemptedAt, tz) === today).map((a) => a.problemId));
 
   res.status(200).json({
@@ -176,9 +185,11 @@ export const getPatternsDashboard = async (req: Request, res: Response) => {
 
   const confidence = new Map<string, number[]>();
   const alone = new Map<string, number>();
+  const answered = new Map<string, number>(); // solves that say whether hints were used
   for (const l of links) {
     if (!confidence.has(l.patternId)) confidence.set(l.patternId, []);
-    confidence.get(l.patternId)!.push(l.problem.confidence);
+    if (l.problem.confidence !== null) confidence.get(l.patternId)!.push(l.problem.confidence);
+    if (l.problem.solvedAlone !== null) answered.set(l.patternId, (answered.get(l.patternId) ?? 0) + 1);
     if (l.problem.solvedAlone) alone.set(l.patternId, (alone.get(l.patternId) ?? 0) + 1);
   }
 
@@ -191,7 +202,7 @@ export const getPatternsDashboard = async (req: Request, res: Response) => {
         solvedCount: p._count.problems,
         topics: p.topics.map((pt) => ({ topicId: pt.topic.id, topicName: pt.topic.name })),
         avgConfidence: groupAvg(confidence, p.id),
-        solvedAlonePct: pct(alone.get(p.id) ?? 0, p._count.problems),
+        solvedAlonePct: pct(alone.get(p.id) ?? 0, answered.get(p.id) ?? 0),
       })),
     },
   });

@@ -159,7 +159,7 @@ export const REVIEW_MINUTES: Record<Difficulty, number> = { EASY: 10, MEDIUM: 20
 
 /** Overdue reviews, most overdue then least confident first. */
 export const orderedRevisions = (ctx: UserContext) =>
-  [...ctx.overdueRevisions].sort((a, b) => b.daysOverdue - a.daysOverdue || a.confidence - b.confidence || a.leetcodeNumber - b.leetcodeNumber);
+  [...ctx.overdueRevisions].sort((a, b) => b.daysOverdue - a.daysOverdue || (a.confidence ?? 3) - (b.confidence ?? 3) || a.leetcodeNumber - b.leetcodeNumber);
 
 /**
  * Unsolved practice problems for the weakest areas: up to `perArea` per

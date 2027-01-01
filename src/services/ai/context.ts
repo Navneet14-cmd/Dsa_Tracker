@@ -25,7 +25,7 @@ export interface RevisionItem {
   leetcodeNumber: number;
   title: string;
   difficulty: Difficulty;
-  confidence: number;
+  confidence: number | null;
   intervalDays: number;
   daysOverdue: number;
 }
@@ -56,7 +56,18 @@ export interface UserContext {
   solvedNumbers: Set<number>;
 }
 
+const known = <T>(xs: (T | null)[]): T[] => xs.filter((x): x is T => x !== null);
+
+/** Logged by hand or completed later, so safe to describe in full. */
+type Detailed<T> = { [K in keyof T]: NonNullable<T[K]> };
+export const isDetailed = <T extends { leetcodeNumber: unknown; difficulty: unknown; confidence: unknown; solvedAlone: unknown; timeTakenMins: unknown }>(
+  p: T,
+): p is T & Detailed<Pick<T, 'leetcodeNumber' | 'difficulty' | 'confidence' | 'solvedAlone' | 'timeTakenMins'>> =>
+  p.leetcodeNumber !== null && p.difficulty !== null && p.confidence !== null && p.solvedAlone !== null && p.timeTakenMins !== null;
+
 interface Acc {
+  solved: number;
+  answered: number; // solves that say whether hints were used
   confidence: number[];
   alone: number;
   pace: number[];
@@ -64,9 +75,9 @@ interface Acc {
 
 const groupStat = (name: string, acc: Acc | undefined): GroupStat => ({
   name,
-  solved: acc?.confidence.length ?? 0,
+  solved: acc?.solved ?? 0,
   avgConfidence: acc ? avg(acc.confidence) : null,
-  solvedAlonePct: acc ? pct(acc.alone, acc.confidence.length) : null,
+  solvedAlonePct: acc ? pct(acc.alone, acc.answered) : null,
   avgPaceRatio: acc && acc.pace.length ? round1(acc.pace.reduce((a, b) => a + b, 0) / acc.pace.length) : null,
 });
 
@@ -106,10 +117,12 @@ export async function buildUserContext(userId: string): Promise<UserContext> {
   const byPattern = new Map<string, Acc>();
   const add = (map: Map<string, Acc>, key: string, p: (typeof problems)[number]) => {
     let acc = map.get(key);
-    if (!acc) map.set(key, (acc = { confidence: [], alone: 0, pace: [] }));
-    acc.confidence.push(p.confidence);
+    if (!acc) map.set(key, (acc = { solved: 0, answered: 0, confidence: [], alone: 0, pace: [] }));
+    acc.solved++;
+    if (p.confidence !== null) acc.confidence.push(p.confidence);
+    if (p.solvedAlone !== null) acc.answered++;
     if (p.solvedAlone) acc.alone++;
-    acc.pace.push(p.timeTakenMins / EXPECTED_MINUTES[p.difficulty]);
+    if (p.timeTakenMins !== null && p.difficulty) acc.pace.push(p.timeTakenMins / EXPECTED_MINUTES[p.difficulty]);
   };
   for (const p of problems) {
     p.topics.forEach(({ topic }) => add(byTopic, topic.id, p));
@@ -118,15 +131,15 @@ export async function buildUserContext(userId: string): Promise<UserContext> {
 
   const topicStats = topics.map((t) => groupStat(t.name, byTopic.get(t.id)));
   const topicName = new Map(topics.map((t) => [t.id, t.name]));
-  const topicSolved = new Map(topics.map((t) => [t.id, byTopic.get(t.id)?.confidence.length ?? 0]));
+  const topicSolved = new Map(topics.map((t) => [t.id, byTopic.get(t.id)?.solved ?? 0]));
 
-  const minutes = (d: Difficulty) => avg(problems.filter((p) => p.difficulty === d).map((p) => p.timeTakenMins));
+  const minutes = (d: Difficulty) => avg(known(problems.filter((p) => p.difficulty === d).map((p) => p.timeTakenMins)));
 
   return {
     totals: {
       solved: problems.length,
-      solvedAlonePct: pct(problems.filter((p) => p.solvedAlone).length, problems.length),
-      avgConfidence: avg(problems.map((p) => p.confidence)),
+      solvedAlonePct: pct(problems.filter((p) => p.solvedAlone).length, known(problems.map((p) => p.solvedAlone)).length),
+      avgConfidence: avg(known(problems.map((p) => p.confidence))),
       avgMinutes: { EASY: minutes('EASY'), MEDIUM: minutes('MEDIUM'), HARD: minutes('HARD') },
     },
     topics: topicStats,
@@ -142,13 +155,17 @@ export async function buildUserContext(userId: string): Promise<UserContext> {
     }),
     overdueRevisions: pending
       .filter((r) => r.scheduledFor <= now)
+      .flatMap((r) => {
+        const { leetcodeNumber, difficulty } = r.problem;
+        return leetcodeNumber === null || difficulty === null ? [] : [{ ...r, problem: { ...r.problem, leetcodeNumber, difficulty } }];
+      })
       .map((r) => ({
         ...r.problem,
         intervalDays: r.intervalDays,
         daysOverdue: Math.floor((now.getTime() - r.scheduledFor.getTime()) / 86_400_000),
       })),
     pendingRevisionCount: pending.length,
-    recent: problems.slice(0, 30).map((p) => ({
+    recent: problems.filter(isDetailed).slice(0, 30).map((p) => ({
       leetcodeNumber: p.leetcodeNumber,
       title: p.title,
       difficulty: p.difficulty,
@@ -158,7 +175,7 @@ export async function buildUserContext(userId: string): Promise<UserContext> {
       topics: p.topics.map((t) => t.topic.name),
       patterns: p.patterns.map((x) => x.pattern.name),
     })),
-    solvedNumbers: new Set(problems.map((p) => p.leetcodeNumber)),
+    solvedNumbers: new Set(known(problems.map((p) => p.leetcodeNumber))),
   };
 }
 
@@ -193,7 +210,7 @@ export function describeContext(ctx: UserContext): string {
     `${ctx.pendingRevisionCount} pending, ${ctx.overdueRevisions.length} due now.`,
     ...ctx.overdueRevisions.map(
       (r) =>
-        `#${r.leetcodeNumber} ${r.title} (${r.difficulty}, confidence ${r.confidence}/5, ` +
+        `#${r.leetcodeNumber} ${r.title} (${r.difficulty}, confidence ${r.confidence ?? '?'}/5, ` +
         `step ${r.intervalDays}d, ${r.daysOverdue} days overdue)`,
     ),
     ``,
