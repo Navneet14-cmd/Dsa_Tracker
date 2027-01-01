@@ -15,12 +15,15 @@ describe('seed', () => {
       topics: await prisma.topic.count(),
       patterns: await prisma.pattern.count(),
       links: await prisma.patternTopic.count(),
+      catalog: await prisma.catalogProblem.count({ where: { listItems: { some: {} } } }),
+      listItems: await prisma.problemListItem.count(),
     });
     const before = await counts();
 
     execSync('npx prisma db seed', { stdio: 'pipe', env: process.env });
 
     expect(await counts()).toEqual(before);
+    expect(before).toMatchObject({ catalog: 150, listItems: 150 });
     expect(before.topics).toBeGreaterThanOrEqual(19);
     expect(before.patterns).toBeGreaterThanOrEqual(26);
     expect(await prisma.problemTopic.count({ where: { problemId: p.id } })).toBe(1);
