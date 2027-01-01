@@ -203,7 +203,8 @@ The default ladder is **1 → 3 → 7 → 14 → 30 days**, then the problem gra
 
 | Method & path | Body / query | Response |
 |---|---|---|
-| `GET /revisions/due` | — | `{ revisions: [{ id, scheduledFor, intervalDays, nextIntervals: { again, hard, good, easy }, problem: { id, leetcodeNumber, title, difficulty, confidence } }] }`. `nextIntervals` = days each rating would schedule (`null` = graduates) |
+| `GET /revisions/due` | — | `{ limit, completedToday, remainingToday, revisions: [{ id, scheduledFor, intervalDays, nextIntervals: { again, hard, good, easy }, problem: { id, leetcodeNumber, title, difficulty, confidence } }] }`. `nextIntervals` = days each rating would schedule (`null` = graduates) |
+| `DELETE /revisions/easy` | — | `{ removed }`: takes every Easy problem out of the queue; finished reviews stay |
 | `GET /revisions/upcoming` | `?tz=` | `{ timeZone, data: { today, tomorrow, thisWeek, later } }`, grouped by the real scheduled day in `tz` (`today` = later today, `thisWeek` = 2–7 days) |
 | `POST /revisions/:id/complete` | `{ rating?: "again" \| "hard" \| "good" \| "easy", confidence?: 1-5 }` | `{ revision, nextRevision \| null, problem: { id, confidence, needsRevision }, graduated }` |
 | `POST /problems/:id/revision` | `{ dueInDays?: 0-365 }` (default 1) | `201 { created: true, revision }`, or `200 { created: false, revision }` if one is already pending |
@@ -233,7 +234,7 @@ Synced and hand-ticked solves leave `timeTakenMins`, `confidence` and `solvedAlo
 | Method & path | Body | Response |
 |---|---|---|
 | `GET /home` | — | Everything on the home screen, plus the dates reminders are planned from |
-| `GET /settings` · `PATCH /settings` | `{ leetcodeUsername?, githubUsername?, timeZone? }` | `{ settings, repos, sync }` |
+| `GET /settings` · `PATCH /settings` | `{ leetcodeUsername?, githubUsername?, timeZone?, syncedReviews?, dailyReviewLimit? }` | `{ settings, easyPendingReviews, repos, sync }` |
 | `POST /settings/repos` · `DELETE /settings/repos/:id` | `{ repo }` (owner/name or link) | `{ repo }` |
 | `POST /sync` | `{ sources?: ["leetcode", "github", "repos"] }` | `{ results: [{ source, ok, error, added, reattempts }] }` |
 | `GET /sync/leetcode` · `GET /sync/github` | — | `{ username, data, lastSuccessAt, lastError }` |
@@ -246,6 +247,8 @@ Synced and hand-ticked solves leave `timeTakenMins`, `confidence` and `solvedAlo
 | `PATCH /commit45/problems/:id` | `{ solved, solvedOn? }` | same as `GET /commit45` |
 | `GET /dashboard/today` | `?tz=` | `{ data: { solved, newProblems, reattempts } }` |
 | `PATCH /problems/:id/attempts/:attemptId` | `{ timeTakenMins?, confidence?, solvedAlone?, notes? }` | `{ attempt }` |
+
+`syncedReviews` (`ALL`, `MEDIUM_HARD` by default, or `NONE`) decides which solves from LeetCode, solution repos, Commit45 and lists get reviews; an unknown difficulty counts as medium. Manual logs use `needsRevision`. `dailyReviewLimit` (1-50, default 5) is how many reviews the home screen and reminders ask for each day, counting those already finished that day; `/revisions/due` still returns them all. A problem without reviews counts as solved everywhere.
 
 List statuses: `not_started`; `needs_revision` (a review is due, or confidence is 1-2); `mastered` (the last review graduated); otherwise `solved`.
 
@@ -329,3 +332,4 @@ Every release is signed with the same key, held only in the repository's Actions
 - Topics and patterns are seeded by `prisma/seed.ts`, which only upserts and never deletes, so it can't wipe users' tags or goals. Renaming an entry there adds a new row; rename existing rows with a migration.
 - Migrations live in `prisma/migrations`. `20261110…_revision_rating_and_indexes` adds `Revision.rating`, `Revision.createdAt` and lookup indexes. It's additive, so it's safe on existing data. `20261110112237_problem_attempts` adds the `ProblemAttempt` table (also additive).
 - `20270102000000_all_in_one_tracker` adds the lists, sync, solution repo and Commit45 tables, and lets solve details be empty. It keeps all existing rows.
+- `20270102120000_review_settings` adds the two review settings to `User`. Existing reviews are not touched.

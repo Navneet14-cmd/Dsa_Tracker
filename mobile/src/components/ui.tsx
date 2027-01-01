@@ -64,8 +64,10 @@ export function SectionTitle({ children }: { children: React.ReactNode }) {
   return <Text style={styles.sectionTitle}>{children}</Text>;
 }
 
-export function Button({ title, onPress, busy, disabled, kind = 'primary', style }: {
+export function Button({ title, onPress, busy, disabled, kind = 'primary', style, label }: {
   title: string;
+  /** Read out instead of a title that is only a symbol. */
+  label?: string;
   onPress: () => void;
   busy?: boolean;
   disabled?: boolean;
@@ -80,6 +82,7 @@ export function Button({ title, onPress, busy, disabled, kind = 'primary', style
       onPress={onPress}
       disabled={off}
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ disabled: !!off, busy: !!busy }}
     >
       {busy ? <ActivityIndicator size="small" color={color} /> : <Text style={[styles.buttonText, { color }]}>{title}</Text>}

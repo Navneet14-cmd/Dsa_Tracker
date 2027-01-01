@@ -12,7 +12,7 @@ import {
 import { api, deviceTimeZone } from '../services/api';
 import { refreshReminders } from '../lib/notifications';
 import { useApiData } from '../hooks/useApiData';
-import { ErrorState, StaleBanner } from '../components/ui';
+import { Button, ErrorState, StaleBanner } from '../components/ui';
 import { theme } from '../config/theme';
 import RatingModal, { Rating } from '../components/RatingModal';
 
@@ -29,9 +29,13 @@ const problemName = (p: { leetcodeNumber: number | null; title: string }) =>
   p.leetcodeNumber ? `#${p.leetcodeNumber} - ${p.title}` : p.title;
 
 export default function RevisionScreen() {
-  const due = useApiData<{ revisions: any[] }>('/revisions/due');
+  const due = useApiData<{ revisions: any[]; limit?: number; completedToday?: number; remainingToday?: number }>('/revisions/due');
   const later = useApiData<{ data: Partial<UpcomingBuckets> }>('/revisions/upcoming', { tz: deviceTimeZone() });
-  const dueRevisions = due.data?.revisions ?? [];
+  const [showAll, setShowAll] = useState(false);
+  const allDue = due.data?.revisions ?? [];
+  // Most overdue first, up to today's limit, until "show more" is tapped.
+  const dueRevisions = showAll ? allDue : allDue.slice(0, due.data?.remainingToday ?? allDue.length);
+  const hidden = allDue.length - dueRevisions.length;
   const upcoming: UpcomingBuckets = { ...EMPTY_UPCOMING, ...(later.data?.data ?? {}) };
   const error = due.error ?? later.error;
 
@@ -146,7 +150,7 @@ export default function RevisionScreen() {
         {/* Due Reviews Header */}
         <Text style={styles.sectionTitle}>Due for Review</Text>
 
-        {dueRevisions.length === 0 ? (
+        {allDue.length === 0 ? (
           <View style={styles.caughtUpCard}>
             <Text style={styles.caughtUpTitle}>🎉 All caught up!</Text>
             <Text style={styles.caughtUpSubtitle}>
@@ -199,6 +203,20 @@ export default function RevisionScreen() {
             );
           })
         )}
+
+        {dueRevisions.length === 0 && hidden > 0 ? (
+          <View style={styles.caughtUpCard}>
+            <Text style={styles.caughtUpTitle}>Done for today</Text>
+            <Text style={styles.caughtUpSubtitle}>
+              You finished {due.data?.completedToday} of today's {due.data?.limit} reviews.
+            </Text>
+          </View>
+        ) : null}
+        {hidden > 0 ? (
+          <Button title={`Show ${hidden} more`} kind="secondary" onPress={() => setShowAll(true)} />
+        ) : showAll && allDue.length > (due.data?.remainingToday ?? allDue.length) ? (
+          <Button title="Show fewer" kind="secondary" onPress={() => setShowAll(false)} />
+        ) : null}
 
         {/* Upcoming Review Timeline */}
         <Text style={styles.sectionTitle}>Upcoming Schedule</Text>

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { dayKey, daysBetween } from '../lib/dates';
 import { CompleteRevisionInput, IdParams, TimeZoneQuery } from '../schemas';
-import { completeRevision as completeRevisionTx } from '../services/revisionService';
+import { clearEasyReviews, completeRevision as completeRevisionTx, reviewAllowance } from '../services/revisionService';
 import { previewIntervals } from '../services/srs';
 
 const revisionProblem = {
@@ -13,18 +13,23 @@ const revisionProblem = {
 } as const;
 
 /**
- * GET /revisions/due — pending reviews scheduled at or before now. Each one
+ * GET /revisions/due — every pending review scheduled at or before now, most
+ * overdue first. `remainingToday` says how many to show before "show more". Each one
  * includes nextIntervals: the interval (days, or null = graduates) each
  * rating would schedule, for the rating picker.
  */
 export const getDueRevisions = async (req: Request, res: Response) => {
-  const revisions = await prisma.revision.findMany({
-    where: { completed: false, scheduledFor: { lte: new Date() }, problem: { userId: req.userId } },
-    include: revisionProblem,
-    orderBy: { scheduledFor: 'asc' },
-  });
+  const [revisions, allowance] = await Promise.all([
+    prisma.revision.findMany({
+      where: { completed: false, scheduledFor: { lte: new Date() }, problem: { userId: req.userId } },
+      include: revisionProblem,
+      orderBy: { scheduledFor: 'asc' },
+    }),
+    reviewAllowance(req.userId!),
+  ]);
   res.status(200).json({
     status: 'success',
+    ...allowance,
     revisions: revisions.map((r) => ({ ...r, nextIntervals: previewIntervals(r.intervalDays) })),
   });
 };
@@ -60,6 +65,11 @@ export const getUpcomingRevisions = async (req: Request, res: Response) => {
   }
 
   res.status(200).json({ status: 'success', timeZone: tz, data: buckets });
+};
+
+/** DELETE /revisions/easy — remove pending reviews of Easy problems. */
+export const removeEasyReviews = async (req: Request, res: Response) => {
+  res.status(200).json({ status: 'success', removed: await clearEasyReviews(req.userId!) });
 };
 
 /**

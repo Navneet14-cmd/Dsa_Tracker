@@ -155,6 +155,7 @@ describe('NeetCode 150', () => {
   });
 
   it('bulk-adds past solves with no date, off the streak, with reviews spread out', async () => {
+    await call('patch', '/settings', { syncedReviews: 'ALL' });
     const ids = (await list()).problems.slice(0, 20).map((p: { id: string }) => p.id);
     const res = await call('post', '/lists/neetcode-150/bulk-solved', { ids });
     expect(res.body).toMatchObject({ added: 20, alreadyLogged: 0 });

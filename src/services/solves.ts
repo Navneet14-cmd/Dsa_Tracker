@@ -3,7 +3,7 @@
  * ticks and Commit45 all call recordSolve, so the same solve seen by several of
  * them is stored once and every sync can be repeated safely.
  */
-import { CatalogProblem, Prisma, SolveSource } from '@prisma/client';
+import { CatalogProblem, Difficulty, Prisma, SolveSource, SyncedReviews } from '@prisma/client';
 import { unauthorized } from '../lib/errors';
 import { addDays, addDaysToKey, DAY_MS, dayKey } from '../lib/dates';
 import { taxonomyForTags } from './tags';
@@ -27,6 +27,10 @@ export interface SolveInput {
   externalId: string;
 }
 
+/** Whether a solve from an automatic source gets reviews. Unknown difficulty counts as medium. */
+export const wantsReviews = (setting: SyncedReviews, difficulty: Difficulty | null) =>
+  setting === 'ALL' || (setting === 'MEDIUM_HARD' && difficulty !== 'EASY');
+
 /** Serializes everything that adds to one user's log. */
 export async function lockUser(tx: Tx, userId: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
@@ -48,10 +52,10 @@ export const findLogged = (tx: Tx, userId: string, catalog: Pick<CatalogProblem,
   });
 
 /**
- * First day from tomorrow with fewer than SPREAD_PER_DAY reviews pending, so a
+ * First day from tomorrow with fewer than `perDayLimit` reviews pending, so a
  * batch of old solves doesn't all come due together.
  */
-async function spreadReviewDate(tx: Tx, userId: string, timeZone: string, now: Date): Promise<Date> {
+async function spreadReviewDate(tx: Tx, userId: string, timeZone: string, perDayLimit: number, now: Date): Promise<Date> {
   const pending = await tx.revision.findMany({
     where: { completed: false, scheduledFor: { gt: now }, problem: { userId } },
     select: { scheduledFor: true },
@@ -63,7 +67,7 @@ async function spreadReviewDate(tx: Tx, userId: string, timeZone: string, now: D
   }
   const today = dayKey(now, timeZone);
   let offset = 1;
-  while ((perDay.get(addDaysToKey(today, offset)) ?? 0) >= SPREAD_PER_DAY) offset++;
+  while ((perDay.get(addDaysToKey(today, offset)) ?? 0) >= perDayLimit) offset++;
   return addDays(now, offset);
 }
 
@@ -77,6 +81,11 @@ export async function recordSolve(tx: Tx, input: SolveInput, now = new Date()): 
   const existing = await findLogged(tx, userId, catalog);
   if (!existing) {
     const { topicIds, patternIds } = await taxonomyForTags(tx, catalog.tags);
+    const { syncedReviews, dailyReviewLimit } = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { syncedReviews: true, dailyReviewLimit: true },
+    });
+    const review = wantsReviews(syncedReviews, catalog.difficulty);
     const problem = await tx.problem.create({
       data: {
         userId,
@@ -86,14 +95,17 @@ export async function recordSolve(tx: Tx, input: SolveInput, now = new Date()): 
         title: catalog.title,
         difficulty: catalog.difficulty,
         dateSolved: at,
-        needsRevision: true,
+        needsRevision: review,
         topics: { create: topicIds.map((topicId) => ({ topicId })) },
         patterns: { create: patternIds.map((patternId) => ({ patternId })) },
       },
     });
-    const fresh = at !== null && now.getTime() - at.getTime() < DAY_MS;
-    const scheduledFor = fresh ? addDays(now, LADDER[0]) : await spreadReviewDate(tx, userId, timeZone, now);
-    await tx.revision.create({ data: { problemId: problem.id, scheduledFor, intervalDays: LADDER[0] } });
+    if (review) {
+      const fresh = at !== null && now.getTime() - at.getTime() < DAY_MS;
+      const perDay = Math.min(SPREAD_PER_DAY, dailyReviewLimit);
+      const scheduledFor = fresh ? addDays(now, LADDER[0]) : await spreadReviewDate(tx, userId, timeZone, perDay, now);
+      await tx.revision.create({ data: { problemId: problem.id, scheduledFor, intervalDays: LADDER[0] } });
+    }
     await tx.solveEvent.create({ data: { userId, source, externalId, solvedAt: at, problemId: problem.id, created: true } });
     return 'created';
   }

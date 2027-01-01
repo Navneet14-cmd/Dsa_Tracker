@@ -20,6 +20,14 @@ describe('reminders', () => {
     expect(plan[1].body).toBe('2 problems are ready to review.');
     expect(planReminders(data(), settings, local(3, 10)).some((r) => r.screen === 'Revision')).toBe(false);
   });
+  it('uses the daily limit, not the backlog', () => {
+    const backlog = { ...data({ pending: Array.from({ length: 12 }, () => local(1, 8)) }), generatedAt: local(3, 7).toISOString() };
+    const bodies = (reviews: object) =>
+      planReminders({ ...backlog, reviews: { ...backlog.reviews, ...reviews } }, settings, local(3, 7)).filter((r) => r.screen === 'Revision').map((r) => r.body);
+    expect(bodies({ limit: 5, remainingToday: 2 }).slice(0, 2)).toEqual(['2 problems are ready to review.', '5 problems are ready to review.']);
+    expect(bodies({ limit: 5, remainingToday: 0 })).toHaveLength(13); // today's is dropped
+    expect(bodies({})[0]).toMatch(/^12 /); // older server without a limit
+  });
   it("drops tonight's Commit45 reminder once today is done, and keeps tomorrow's", () => {
     const open = planReminders(data({ solved: 1 }), settings, local(3, 10));
     expect(open[0]).toMatchObject({ at: local(3, 20, 30), screen: 'Commit45' });

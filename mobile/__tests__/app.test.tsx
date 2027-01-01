@@ -45,7 +45,7 @@ const defaults = (): Record<string, any> => ({
   'GET /dashboard/patterns': { data: { patterns: [{ patternId: 'x', patternName: 'Two Pointer', solvedCount: 1, topics: [{ topicId: 't', topicName: 'Array' }] }] } },
   'GET /revisions/due': { revisions: [] },
   'GET /revisions/upcoming': { data: {} },
-  'GET /settings': { settings: { leetcodeUsername: 'ann', githubUsername: null, timeZone: 'Asia/Kolkata' }, repos: [{ id: 'repo1', fullName: 'ann/solutions', kind: 'tufhub', solvesFound: 4, lastSyncedAt: now, lastError: null }], sync: {} },
+  'GET /settings': { settings: { leetcodeUsername: 'ann', githubUsername: null, timeZone: 'Asia/Kolkata', syncedReviews: 'MEDIUM_HARD', dailyReviewLimit: 5 }, easyPendingReviews: 3, repos: [{ id: 'repo1', fullName: 'ann/solutions', kind: 'tufhub', solvesFound: 4, lastSyncedAt: now, lastError: null }], sync: {} },
   'GET /sync/leetcode': { username: 'ann', lastSuccessAt: now, lastError: null, data: { username: 'ann', ranking: 5, solved: { all: 10, easy: 6, medium: 3, hard: 1 }, streak: 2, activeDays: 3, recent: [{ id: '1', title: 'Fizz Buzz', titleSlug: 'fizz-buzz', solvedAt: now }] } },
   'GET /sync/github': { username: 'ann', lastSuccessAt: now, lastError: null, data: { username: 'ann', name: 'Ann', followers: 0, publicRepos: 1, stars: 2, totalCommits: 9, languages: [], repos: [], commits: [{ sha: 's', message: 'Fix it', repo: 'ann/one', url: 'x', at: now }], activity: [{ date: '2027-01-01', count: 0 }, { date: '2027-01-02', count: 3 }] } },
 });
@@ -168,6 +168,38 @@ it('review never claims "all caught up" when loading failed', async () => {
   offline = false;
   await press('Try again');
   expect(await screen.findByText(/All caught up/)).toBeTruthy();
+});
+
+it('review shows the daily limit first, then the rest on "show more"', async () => {
+  const revision = (i: number) => ({ id: `r${i}`, scheduledFor: now, intervalDays: 1, nextIntervals: {}, problem: { title: `Due ${i}`, leetcodeNumber: null, difficulty: 'HARD' } });
+  routes['GET /revisions/due'] = { limit: 2, completedToday: 0, remainingToday: 2, revisions: [0, 1, 2, 3].map(revision) };
+  await open();
+  await tab('Review');
+  expect(await screen.findByText('Due 1')).toBeTruthy();
+  expect(screen.queryByText('Due 2')).toBeNull();
+  await press('Show 2 more');
+  expect(await screen.findByText('Due 3')).toBeTruthy();
+  await press('Show fewer');
+  routes['GET /revisions/due'] = { limit: 2, completedToday: 2, remainingToday: 0, revisions: [revision(2)] };
+  await tab('Today');
+  await tab('Review');
+  expect(await screen.findByText('Done for today')).toBeTruthy();
+  expect(screen.queryByText(/All caught up/)).toBeNull();
+  expect(screen.getByText('Show 1 more')).toBeTruthy();
+});
+
+it('settings: review choices, daily limit and clearing Easy reviews', async () => {
+  await open();
+  await fireEvent.press(screen.getByLabelText('Settings'));
+  await press('None');
+  await waitFor(() => expect(last('PATCH')!.body).toEqual({ syncedReviews: 'NONE' }));
+  await waitFor(() => expect(screen.getByLabelText('More reviews per day')).toBeEnabled());
+  await fireEvent.press(screen.getByLabelText('More reviews per day'));
+  await waitFor(() => expect(last('PATCH')!.body).toEqual({ dailyReviewLimit: 6 }));
+  await waitFor(() => expect(screen.getByText('Remove 3 pending Easy reviews')).toBeEnabled());
+  await press('Remove 3 pending Easy reviews');
+  await answer('Remove');
+  expect(last('DELETE')!.path).toBe('/revisions/easy');
 });
 
 it('shows saved data marked as offline', async () => {

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { NEEDS_DETAILS_WHERE } from '../services/status';
+import { reviewAllowance } from '../services/revisionService';
 import { loadList } from '../services/lists';
 import { loadCommit45 } from './commit45Controller';
 import { loadSettings } from './settingsController';
@@ -14,7 +15,7 @@ import type { LeetCodeProfile } from '../services/sync/leetcode';
 export const getHome = async (req: Request, res: Response) => {
   const userId = req.userId!;
   const now = new Date();
-  const [{ settings, repos, sync }, commit45, neetcode, due, pending, needsDetails, states] = await Promise.all([
+  const [{ settings, repos, sync }, commit45, neetcode, due, pending, needsDetails, states, allowance] = await Promise.all([
     loadSettings(userId),
     loadCommit45(userId, now),
     loadList(userId, 'neetcode-150', now).catch(() => null), // not seeded yet
@@ -31,6 +32,7 @@ export const getHome = async (req: Request, res: Response) => {
     }),
     prisma.problem.count({ where: { userId, ...NEEDS_DETAILS_WHERE } }),
     prisma.syncState.findMany({ where: { userId } }),
+    reviewAllowance(userId, now),
   ]);
   const data = (source: string) => states.find((s) => s.source === source)?.data ?? null;
   const lc = data('leetcode') as unknown as LeetCodeProfile | null;
@@ -40,7 +42,14 @@ export const getHome = async (req: Request, res: Response) => {
     status: 'success',
     generatedAt: now,
     commit45: { ...commit45.summary, problems: commit45.summary.phase === 'live' ? (commit45.days.at(-1)?.problems ?? []) : [] },
-    reviews: { due: due.length, next: due.slice(0, 3), pendingDates: pending.map((r) => r.scheduledFor) },
+    // `due` is what's asked for today; `backlog` is everything overdue.
+    reviews: {
+      due: Math.min(due.length, allowance.remainingToday),
+      backlog: due.length,
+      ...allowance,
+      next: due.slice(0, Math.min(3, allowance.remainingToday)),
+      pendingDates: pending.map((r) => r.scheduledFor),
+    },
     leetcode: {
       username: settings.leetcodeUsername,
       solved: lc?.solved ?? null,

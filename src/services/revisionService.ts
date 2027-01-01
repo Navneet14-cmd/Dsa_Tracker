@@ -1,7 +1,7 @@
 import { Prisma, RevisionRating } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { HttpError, notFound } from '../lib/errors';
-import { addDays } from '../lib/dates';
+import { addDays, DAY_MS, dayKey } from '../lib/dates';
 import { CompleteRevisionInput } from '../schemas';
 import { firstReviewDate, nextConfidence, nextInterval, ratingFromConfidence, LADDER } from './srs';
 
@@ -52,6 +52,36 @@ export async function removeFromRevision(problemId: string, userId: string) {
     await lockOwnedProblem(tx, problemId, userId);
     const { count } = await tx.revision.deleteMany({ where: { problemId, completed: false } });
     await tx.problem.update({ where: { id: problemId }, data: { needsRevision: false } });
+    return count;
+  });
+}
+
+/**
+ * How many reviews are still asked for today: the daily limit minus those
+ * already finished today, in the user's own calendar day.
+ */
+export async function reviewAllowance(userId: string, now = new Date()) {
+  const [user, recent] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { dailyReviewLimit: true, timeZone: true } }),
+    prisma.revision.findMany({
+      where: { completed: true, completedAt: { gte: new Date(now.getTime() - 2 * DAY_MS) }, problem: { userId } },
+      select: { completedAt: true },
+    }),
+  ]);
+  if (!user) throw notFound('User');
+  const today = dayKey(now, user.timeZone);
+  const completedToday = recent.filter((r) => dayKey(r.completedAt!, user.timeZone) === today).length;
+  return { limit: user.dailyReviewLimit, completedToday, remainingToday: Math.max(0, user.dailyReviewLimit - completedToday) };
+}
+
+const easyPending = (userId: string) => ({ completed: false, problem: { userId, difficulty: 'EASY' as const } });
+export const countEasyPending = (userId: string) => prisma.revision.count({ where: easyPending(userId) });
+
+/** Takes every Easy problem out of the queue. Problems and finished reviews stay. */
+export async function clearEasyReviews(userId: string) {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.revision.deleteMany({ where: easyPending(userId) });
+    await tx.problem.updateMany({ where: { userId, difficulty: 'EASY', needsRevision: true }, data: { needsRevision: false } });
     return count;
   });
 }

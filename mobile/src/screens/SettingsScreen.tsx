@@ -8,7 +8,7 @@ import { refreshReminders, requestReminderPermission } from '../lib/notification
 import { useApiData } from '../hooks/useApiData';
 import { useAuthStore } from '../store/useAuthStore';
 import { ReminderTime, useSettingsStore } from '../store/useSettingsStore';
-import { Button, Card, CardTitle, DataPage, ErrorState, formatWhen, ui } from '../components/ui';
+import { Button, Card, CardTitle, Chip, DataPage, ErrorState, formatWhen, ui } from '../components/ui';
 import { syncNow } from '../components/SyncFooter';
 import { ServerCard } from './ServerScreen';
 import { theme } from '../config/theme';
@@ -21,6 +21,12 @@ function Field({ label, ...props }: { label: string } & React.ComponentProps<typ
     </>
   );
 }
+
+const SYNCED_REVIEWS = [
+  ['ALL', 'All'],
+  ['MEDIUM_HARD', 'Medium and Hard only'],
+  ['NONE', 'None'],
+] as const;
 
 const clock = (t: ReminderTime) =>
   new Date(2027, 0, 1, t.hour, t.minute).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -135,6 +141,32 @@ export default function SettingsScreen() {
       Alert.alert('Password changed', 'Use the new password next time you log in.');
     });
 
+  const saveReviews = (patch: object) =>
+    run('reviews', async () => {
+      await api.patch('/settings', patch);
+      await state.reload();
+      refreshReminders().catch(() => {});
+    });
+  const easyPending: number = state.data?.easyPendingReviews ?? 0;
+  const removeEasy = () =>
+    Alert.alert(
+      `Remove ${easyPending} Easy ${easyPending === 1 ? 'review' : 'reviews'}?`,
+      'This includes Easy problems you logged by hand. They stay solved, and reviews you already finished stay in their history.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () =>
+            run('reviews', async () => {
+              await api.delete('/revisions/easy');
+              await state.reload();
+              refreshReminders().catch(() => {});
+            }),
+        },
+      ]
+    );
+
   // The server address must stay reachable here even when the server isn't.
   const server = <ServerCard onSaved={state.reload} />;
   const logout = (
@@ -190,6 +222,34 @@ export default function SettingsScreen() {
           <Field label="Add a repo" value={repo} onChangeText={setRepo} placeholder="owner/name or GitHub link" />
           <Button title="Add and sync" kind="secondary" onPress={addRepo} busy={busy === 'repo'} disabled={!!busy || !repo.trim()} />
         </Card>
+
+        {saved?.syncedReviews ? (
+          <Card>
+            <CardTitle>Reviews</CardTitle>
+            <Text style={ui.label}>Add synced solves to reviews</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+              {SYNCED_REVIEWS.map(([value, label]) => (
+                <Chip key={value} label={label} active={saved.syncedReviews === value} onPress={() => !busy && saveReviews({ syncedReviews: value })} />
+              ))}
+            </View>
+            <Text style={[ui.muted, { marginBottom: theme.spacing.md }]}>
+              For LeetCode, solution repos, Commit45 and NeetCode ticks from now on. Unknown difficulty counts as Medium. Problems you log by hand use their own switch.
+            </Text>
+            <View style={ui.between}>
+              <Text style={[ui.text, { flex: 1 }]}>Reviews per day</Text>
+              <Button title="−" label="Fewer reviews per day" kind="secondary" disabled={!!busy || saved.dailyReviewLimit <= 1} onPress={() => saveReviews({ dailyReviewLimit: saved.dailyReviewLimit - 1 })} />
+              <Text style={[ui.text, { width: 44, textAlign: 'center', fontWeight: '700' }]} accessibilityLabel={`${saved.dailyReviewLimit} reviews per day`}>{saved.dailyReviewLimit}</Text>
+              <Button title="+" label="More reviews per day" kind="secondary" disabled={!!busy || saved.dailyReviewLimit >= 50} onPress={() => saveReviews({ dailyReviewLimit: saved.dailyReviewLimit + 1 })} />
+            </View>
+            <Button
+              title={easyPending ? `Remove ${easyPending} pending Easy ${easyPending === 1 ? 'review' : 'reviews'}` : 'No pending Easy reviews'}
+              kind="danger"
+              disabled={!!busy || easyPending === 0}
+              onPress={removeEasy}
+              style={{ marginTop: theme.spacing.md }}
+            />
+          </Card>
+        ) : null}
 
         <Card>
           <CardTitle>Reminders</CardTitle>

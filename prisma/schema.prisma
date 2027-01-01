@@ -27,7 +27,11 @@ model User {
   leetcodeUsername String?
   githubUsername   String?
   // Calendar days for "same-day" solves and review spreading.
-  timeZone         String  @default("Asia/Kolkata")
+  timeZone         String        @default("Asia/Kolkata")
+  // Which synced or ticked solves join the review queue, and how many reviews
+  // a day to ask for. Problems logged by hand have their own toggle.
+  syncedReviews    SyncedReviews @default(MEDIUM_HARD)
+  dailyReviewLimit Int           @default(5)
 
   problems          Problem[]
   goals             Goal[]
@@ -121,6 +125,12 @@ model ProblemListItem {
 // PROBLEM LOG — one row per problem a user has solved. Synced solves leave
 // time, confidence and solvedAlone null ("needs details") instead of guessing.
 // ---------------------------------------------------------------------------
+
+enum SyncedReviews {
+  ALL
+  MEDIUM_HARD // problems with no known difficulty count as medium
+  NONE
+}
 
 enum SolveSource {
   MANUAL

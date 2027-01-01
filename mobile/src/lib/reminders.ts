@@ -6,7 +6,9 @@ export interface ReminderSettings {
 }
 
 export interface ReminderData {
-  reviews: { pendingDates: string[] };
+  generatedAt?: string;
+  /** limit/remainingToday are missing when the server is older than the app. */
+  reviews: { pendingDates: string[]; limit?: number; remainingToday?: number };
   commit45: {
     phase: 'upcoming' | 'live' | 'ended';
     day: number;
@@ -47,7 +49,10 @@ export function planReminders(data: ReminderData, settings: ReminderSettings, no
 
   if (settings.reviewReminder.enabled) {
     for (const at of times(settings.reviewReminder)) {
-      const due = data.reviews.pendingDates.filter((d) => new Date(d) <= at).length;
+      // Reviews finished today only count against the day the data is from.
+      const sameDay = !!data.generatedAt && new Date(data.generatedAt).toDateString() === at.toDateString();
+      const cap = (sameDay ? data.reviews.remainingToday : undefined) ?? data.reviews.limit ?? Infinity;
+      const due = Math.min(cap, data.reviews.pendingDates.filter((d) => new Date(d) <= at).length);
       if (due > 0) {
         out.push({
           id: `review-${at.getTime()}`,

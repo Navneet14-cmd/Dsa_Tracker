@@ -17,6 +17,13 @@ export const UpdateSettingsSchema = z
   .object({
     leetcodeUsername: username('LeetCode username', /^[A-Za-z0-9_-]{1,40}$/).optional(),
     githubUsername: username('GitHub username', /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/).optional(),
+    syncedReviews: z.enum(['ALL', 'MEDIUM_HARD', 'NONE'], { error: 'syncedReviews must be ALL, MEDIUM_HARD or NONE' }).optional(),
+    dailyReviewLimit: z
+      .number({ error: 'The daily review limit must be a number' })
+      .int()
+      .min(1, { error: 'The daily review limit must be at least 1' })
+      .max(50, { error: 'The daily review limit can be at most 50' })
+      .optional(),
     timeZone: z.string().refine(isValidTimeZone, { error: 'timeZone must be a valid IANA time zone' }).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { error: 'No settings to update' });

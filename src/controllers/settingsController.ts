@@ -3,23 +3,25 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { conflict, notFound } from '../lib/errors';
 import { AddRepoSchema, SyncSchema, UpdateSettingsInput } from '../schemas/tracker';
+import { countEasyPending } from '../services/revisionService';
 import { IdParams } from '../schemas';
 import type { SyncService } from '../services/sync';
 
-const settingsSelect = { leetcodeUsername: true, githubUsername: true, timeZone: true } as const;
+const settingsSelect = { leetcodeUsername: true, githubUsername: true, timeZone: true, syncedReviews: true, dailyReviewLimit: true } as const;
 const repoSelect = { id: true, fullName: true, kind: true, solvesFound: true, lastSyncedAt: true, lastError: true } as const;
 
 export async function loadSettings(userId: string) {
-  const [settings, repos, states] = await Promise.all([
+  const [settings, repos, states, easyPendingReviews] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: settingsSelect }),
     prisma.solutionRepo.findMany({ where: { userId }, select: repoSelect, orderBy: { createdAt: 'asc' } }),
     prisma.syncState.findMany({
       where: { userId },
       select: { source: true, lastAttemptAt: true, lastSuccessAt: true, lastError: true },
     }),
+    countEasyPending(userId),
   ]);
   if (!settings) throw notFound('User');
-  return { settings, repos, sync: Object.fromEntries(states.map(({ source, ...s }) => [source, s])) };
+  return { settings, easyPendingReviews, repos, sync: Object.fromEntries(states.map(({ source, ...s }) => [source, s])) };
 }
 
 /** GET /settings */

@@ -78,8 +78,10 @@ export default function HomeScreen({ navigation }: any) {
           </Card>
 
           <Card accent={theme.colors.warning} onPress={() => navigation.navigate('Revision')} label="Open reviews">
-            <CardTitle right={<Text style={ui.mono}>{d.reviews.due} DUE</Text>}>Reviews</CardTitle>
-            {d.reviews.due === 0 ? <Text style={ui.text}>Nothing due right now.</Text> : null}
+            <CardTitle right={<Text style={ui.mono}>{d.reviews.due} TODAY</Text>}>Reviews</CardTitle>
+            {d.reviews.due === 0 ? (
+              <Text style={ui.text}>{d.reviews.backlog > 0 ? "Today's reviews are done." : 'Nothing due right now.'}</Text>
+            ) : null}
             {d.reviews.next.map((r: any) => (
               <View key={r.id} style={[ui.between, { paddingVertical: 4 }]}>
                 <Text style={[ui.text, { flex: 1 }]} numberOfLines={1}>{problemName(r.problem)}</Text>
