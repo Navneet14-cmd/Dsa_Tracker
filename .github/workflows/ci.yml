@@ -107,6 +107,7 @@ jobs:
           if ($left.Count -ne 3) { throw "expected 3 backups, found $($left.Count)" }
           if (-not (Test-Path (Join-Path $dir 'keep-me.dump'))) { throw 'rotation removed a file it did not make' }
           # The restore steps from docs/WINDOWS_SETUP.md
+          $env:PGPASSWORD = $owner # backup.ps1 clears it
           Sql 'postgres' 'CREATE DATABASE dsatracker_restored OWNER dsa'
           $env:PGPASSWORD = 'p@ss word'
           & "$bin\pg_restore.exe" -w -U dsa -h localhost -d dsatracker_restored --no-owner --exit-on-error $left[0].FullName
