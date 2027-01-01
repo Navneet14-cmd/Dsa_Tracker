@@ -1,8 +1,6 @@
 /** Logic in the phone app that doesn't need a phone. */
-import { describe, expect, it } from 'vitest';
-import { commit45Day, planReminders, ReminderData } from '../../mobile/src/lib/reminders';
-import { normalizeServerUrl } from '../../mobile/src/lib/serverUrl';
-import { challengeDay } from '../../src/services/commit45';
+import { commit45Day, planReminders, ReminderData } from '../src/lib/reminders';
+import { normalizeServerUrl } from '../src/lib/serverUrl';
 
 const settings = { reviewReminder: { enabled: true, hour: 9, minute: 0 }, commit45Reminder: { enabled: true, hour: 20, minute: 30 } };
 const local = (day: number, h: number, m = 0) => new Date(2027, 0, day, h, m);
@@ -12,8 +10,9 @@ const data = (o: { done?: boolean; solved?: number; pending?: Date[]; day?: numb
 });
 
 describe('reminders', () => {
-  it('agrees with the server about challenge days', () => {
-    for (const t of ['2026-12-31T18:29:59Z', '2026-12-31T18:30:00Z', '2027-02-14T18:29:59Z', '2027-02-14T18:30:00Z']) expect(commit45Day(new Date(t))).toBe(challengeDay(new Date(t)));
+  it('turns challenge days over at 00:00 IST, like the server', () => {
+    const days = ['2026-12-31T18:29:59Z', '2026-12-31T18:30:00Z', '2027-02-14T18:29:59Z', '2027-02-14T18:30:00Z'].map((t) => commit45Day(new Date(t)));
+    expect(days).toEqual([0, 1, 45, 46]);
   });
   it('only reminds about reviews that will be due by then', () => {
     const plan = planReminders(data({ pending: [local(3, 8), local(5, 7)] }), { ...settings, commit45Reminder: { ...settings.commit45Reminder, enabled: false } }, local(3, 10));

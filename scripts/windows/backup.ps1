@@ -38,7 +38,7 @@ try {
     Write-Step "Backing up '$($db.Database)' to $target"
     $env:PGPASSWORD = $db.Password
     try {
-        $dump = Invoke-Capture $pgDump @('-h', $db.Server, '-p', "$($db.Port)", '-U', $db.User, '-d', $db.Database, '-F', 'c', '--no-owner', '--no-privileges', '-f', $partial)
+        $dump = Invoke-Capture $pgDump @('-w', '-h', $db.Server, '-p', "$($db.Port)", '-U', $db.User, '-d', $db.Database, '-F', 'c', '--no-owner', '--no-privileges', '-f', $partial)
     } finally {
         Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
     }

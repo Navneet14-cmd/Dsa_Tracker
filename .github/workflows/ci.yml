@@ -68,6 +68,7 @@ jobs:
 
   windows-scripts:
     runs-on: windows-latest
+    timeout-minutes: 12
     defaults:
       run:
         shell: powershell # Windows PowerShell 5.1, what the laptop runs
@@ -82,18 +83,19 @@ jobs:
           Set-Service $service.Name -StartupType Manual
           Start-Service $service.Name
           $bin = $env:PGBIN
-          function Sql([string]$db, [string]$sql) { & "$bin\psql.exe" -h localhost -U postgres -d $db -v ON_ERROR_STOP=1 -tAc $sql; if ($LASTEXITCODE -ne 0) { throw "psql failed: $sql" } }
+          $owner = 'root' # the runner image's postgres password
+          $env:PGPASSWORD = $owner
+          function Sql([string]$db, [string]$sql) { & "$bin\psql.exe" -w -h localhost -U postgres -d $db -v ON_ERROR_STOP=1 -tAc $sql; if ($LASTEXITCODE -ne 0) { throw "psql failed: $sql" } }
           Sql 'postgres' "CREATE USER dsa WITH PASSWORD 'p@ss word'"
           Sql 'postgres' 'CREATE DATABASE dsatracker OWNER dsa'
-          $owner = $env:PGPASSWORD
           Get-ChildItem prisma\migrations -Directory | Sort-Object Name | ForEach-Object {
             $env:PGPASSWORD = 'p@ss word'
-            & "$bin\psql.exe" -h localhost -U dsa -d dsatracker -v ON_ERROR_STOP=1 -q -f (Join-Path $_.FullName 'migration.sql')
+            & "$bin\psql.exe" -w -h localhost -U dsa -d dsatracker -v ON_ERROR_STOP=1 -q -f (Join-Path $_.FullName 'migration.sql')
             if ($LASTEXITCODE -ne 0) { throw "migration $($_.Name) failed" }
           }
           $env:PGPASSWORD = $owner
           Set-Content user.sql 'INSERT INTO "User"(id, email, "passwordHash") VALUES (''u1'', ''a@b.c'', ''x'')' -Encoding Ascii
-          & "$bin\psql.exe" -h localhost -U postgres -d dsatracker -v ON_ERROR_STOP=1 -f user.sql
+          & "$bin\psql.exe" -w -h localhost -U postgres -d dsatracker -v ON_ERROR_STOP=1 -f user.sql
           if ($LASTEXITCODE -ne 0) { throw 'insert failed' }
           Set-Content .env 'DATABASE_URL="postgresql://dsa:p%40ss%20word@localhost:5432/dsatracker?schema=public"' -Encoding Ascii
           $dir = Join-Path $env:RUNNER_TEMP 'backups'
@@ -107,8 +109,8 @@ jobs:
           # The restore steps from docs/WINDOWS_SETUP.md
           Sql 'postgres' 'CREATE DATABASE dsatracker_restored OWNER dsa'
           $env:PGPASSWORD = 'p@ss word'
-          & "$bin\pg_restore.exe" -U dsa -h localhost -d dsatracker_restored --no-owner --exit-on-error $left[0].FullName
+          & "$bin\pg_restore.exe" -w -U dsa -h localhost -d dsatracker_restored --no-owner --exit-on-error $left[0].FullName
           if ($LASTEXITCODE -ne 0) { throw 'restore failed' }
-          $count = & "$bin\psql.exe" -U dsa -h localhost -d dsatracker_restored -tAc 'SELECT count(*) FROM \"User\"'
+          $count = & "$bin\psql.exe" -w -U dsa -h localhost -d dsatracker_restored -tAc 'SELECT count(*) FROM \"User\"'
           if ("$count".Trim() -ne '1') { throw "restored database has $count users" }
           Write-Host 'Backup, rotation and restore work.'

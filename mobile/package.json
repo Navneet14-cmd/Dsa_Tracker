@@ -41,7 +41,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "test": "jest",
+    "test": "TZ=Asia/Kolkata jest",
     "typecheck": "tsc --noEmit"
   },
   "private": true,
@@ -51,7 +51,7 @@
       "./jest.setup.js"
     ],
     "testMatch": [
-      "**/__tests__/**/*.test.tsx"
+      "**/__tests__/**/*.test.ts?(x)"
     ]
   }
 }
