@@ -17,6 +17,17 @@ export const createAuthLimiter = (limit: number, windowMs: number) =>
     handler: json429('Too many authentication attempts. Please try again later.'),
   });
 
+/** Per-user limiter for requests that make the server call LeetCode or GitHub. */
+export const createSyncLimiter = (limit: number, windowMs = 10 * 60 * 1000) =>
+  rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: (req) => `user:${req.userId}`,
+    handler: json429('Too many syncs in a short time. Try again in a few minutes.'),
+  });
+
 /** Per-user limiter for the AI endpoints. Must run after requireAuth. */
 export const createAiLimiter = (limit: number, windowMs: number) =>
   rateLimit({
