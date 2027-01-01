@@ -1,9 +1,11 @@
 <#
 .SYNOPSIS
-  Pull the latest code and redeploy: git pull, npm ci, prisma generate + migrate deploy, seed, build, pm2 restart.
+  Back up the database, pull the latest code and redeploy: git pull, npm ci, prisma generate + migrate deploy, seed, build, pm2 restart.
 #>
 . "$PSScriptRoot\common.ps1"
 $pm2 = Get-Pm2
+
+& "$PSScriptRoot\backup.ps1"
 
 Write-Step 'Pulling latest code'
 $dirty = (& git status --porcelain --untracked-files=no)

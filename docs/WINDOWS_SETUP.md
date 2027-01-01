@@ -200,14 +200,15 @@ cd $HOME\Dsa-Tracker
 .\scripts\windows\install-startup-task.ps1
 ```
 
-This registers a task that runs at startup as your user, without storing your
-password, so it uses your `~\.pm2` process list:
+This registers two tasks that run as your user, without storing your
+password, so the API uses your `~\.pm2` process list:
 
 | Task | When | What |
 |---|---|---|
 | **DSA Tracker API** | boot + 45 s | `scripts\windows\boot.ps1`: waits for Postgres, then `pm2 resurrect` |
+| **DSA Tracker Backup** | daily, 03:00 | `scripts\windows\backup.ps1`: see [Backups](#backups-and-restoring) |
 
-It restarts up to 5 times if it fails. The script also removes the "DSA Tracker"
+The API task restarts up to 5 times if it fails. The script also removes the "DSA Tracker"
 and "DSA Tracker Ollama" tasks from older versions of this guide. Ollama is no
 longer used, so you can uninstall it: `winget uninstall Ollama.Ollama`.
 
@@ -261,29 +262,21 @@ Also worth doing:
 
 ## 10. Point the phone app at the laptop
 
-On the machine where you run Expo (for example your Mac), edit `mobile/.env`:
+Install the APK from the repo's **Releases** page. On the login screen, tap
+**Server**, enter the laptop's address, tap **Test connection**, then **Save**:
 
-```bash
-# At home only:
-EXPO_PUBLIC_API_URL=http://192.168.1.50:3000
-# Or from anywhere, with Tailscale on the phone:
-# EXPO_PUBLIC_API_URL=http://100.101.102.103:3000
-```
+- From anywhere, with Tailscale on the phone: `http://100.101.102.103:3000`
+- At home only: `http://192.168.1.50:3000`
 
-Then restart Expo with a clear cache so the new value is picked up:
+The Tailscale address works both at home and away, so it's the simplest single
+choice if you keep Tailscale on. You can change it later in Settings without
+reinstalling the app.
 
-```bash
-cd mobile && npx expo start -c
-```
+The API uses plain HTTP, and the app allows that. Traffic over Tailscale is
+encrypted anyway; on home Wi-Fi it is not.
 
-`EXPO_PUBLIC_*` values are compiled into the JavaScript bundle, so restart Expo
-whenever you change them. The Tailscale address works both at home and away, so
-it's the simplest single choice if you always keep Tailscale on.
-
-The API uses plain HTTP. Expo Go allows that. For a standalone build later,
-Android needs cleartext traffic allowed for this host, and iOS needs an App
-Transport Security exception. Alternatively, put the API behind HTTPS with
-`tailscale serve`.
+When developing with Expo, `EXPO_PUBLIC_API_URL` in `mobile/.env` sets the default
+address.
 
 ---
 
@@ -295,11 +288,58 @@ cd $HOME\Dsa-Tracker
 .\scripts\windows\check.ps1
 ```
 
-This runs `git pull --ff-only`, `npm ci`, `prisma generate`,
+This backs up the database first, then runs `git pull --ff-only`, `npm ci`, `prisma generate`,
 `prisma migrate deploy` and `prisma db seed`, then rebuilds. It restarts the
 API with `pm2 startOrReload` and `pm2 save`, hands pm2 to the startup task, and
 runs a health check. It refuses to run if
 tracked files have local edits. `.env` is untracked, so it's never touched.
+
+## Backups and restoring
+
+The **DSA Tracker Backup** task (step 7) saves the whole database every day at
+03:00. If the laptop was off, it runs when it's next on. The newest 14 backups are
+kept in `%USERPROFILE%\DSA-Tracker-Backups`, and every run is noted in
+`logs\backup.log`. `update.ps1` also makes a backup before it changes anything.
+
+A backup on the same disk doesn't help if the disk dies. Point it at a synced or
+external folder in `.env`:
+
+```powershell
+BACKUP_DIR="C:\Users\you\OneDrive\DSA-Tracker-Backups"
+```
+
+Back up now: `.\scripts\windows\backup.ps1`
+
+**Restore.** This goes into a new database first, so nothing is lost if something
+goes wrong. Use your own version number, password and file name:
+
+```powershell
+cd $HOME\Dsa-Tracker
+pm2 stop dsa-tracker-api
+$bin = "C:\Program Files\PostgreSQL\16\bin"
+$file = "$HOME\DSA-Tracker-Backups\dsatracker-20270102-030000.dump"
+
+# 1. Restore into a new, empty database
+& "$bin\psql.exe" -U postgres -h localhost -c "CREATE DATABASE dsatracker_restored OWNER dsa;"
+& "$bin\pg_restore.exe" -U dsa -h localhost -d dsatracker_restored --no-owner --exit-on-error $file
+
+# 2. Check it: this should print the number of problems you had
+& "$bin\psql.exe" -U dsa -h localhost -d dsatracker_restored -c 'SELECT count(*) FROM \"Problem\";'
+
+# 3. Swap the names. The old database is kept as dsatracker_old
+& "$bin\psql.exe" -U postgres -h localhost -c "ALTER DATABASE dsatracker RENAME TO dsatracker_old;"
+& "$bin\psql.exe" -U postgres -h localhost -c "ALTER DATABASE dsatracker_restored RENAME TO dsatracker;"
+
+# 4. Bring the schema up to date and start again
+npx prisma migrate deploy
+pm2 restart dsa-tracker-api
+.\scripts\windows\check.ps1
+```
+
+On a **new laptop**, do steps 1 to 3 of this guide, then the restore above.
+
+With Docker (option B), install the Postgres tools on Windows as well, so
+`pg_dump` is available; the script connects to the container over localhost.
 
 ## Troubleshooting
 
@@ -311,7 +351,7 @@ cd $HOME\Dsa-Tracker
 ```
 
 It prints PASS or FAIL for each of these, in order: Node, Postgres connection,
-migrations, the pm2 process and `/health`.
+migrations, the pm2 process, `/health` and the latest backup.
 Each FAIL line says what to run.
 
 **pm2 and the API:**
@@ -323,16 +363,14 @@ pm2 restart dsa-tracker-api --update-env       # after editing .env
 Get-Content .\logs\boot.log -Tail 30           # what the boot task did
 ```
 
-**Which backend is the phone using?** The phone talks to whatever backend
-`EXPO_PUBLIC_API_URL` in `mobile/.env` points at. That value is baked in when
-Expo starts.
+**Which server is the phone using?** Open Settings in the app. "Test connection"
+says whether it answers.
 
 - **Pointed at the laptop:** backend changes you make on the Mac don't reach the
   phone until you commit, push, and run `.\scripts\windows\update.ps1` on the
   laptop.
-- **To test Mac changes right away:** point `mobile/.env` at the Mac
-  temporarily (`EXPO_PUBLIC_API_URL=http://<mac-ip>:3000`), run `npm run dev` on
-  the Mac, and restart Expo with `npx expo start -c`. Switch back afterwards.
+- **To test Mac changes right away:** run `npm run dev` on the Mac and change the
+  server address in the app to `http://<mac-ip>:3000`. Switch back afterwards.
   The two backends have separate databases, so problems you log against one
   don't show up in the other.
 
@@ -343,7 +381,7 @@ PSScriptAnalyzer if it's installed.
 
 | Symptom | Check |
 |---|---|
-| Phone can't connect | `/health` from the phone's browser; `Get-NetConnectionProfile` (must be Private); firewall rule; same Wi-Fi; correct IP in `mobile/.env`; restart Expo with `-c` |
+| Phone can't connect | `/health` from the phone's browser; `Get-NetConnectionProfile` (must be Private); firewall rule; same Wi-Fi; correct address in the app (Settings > Server > Test connection) |
 | `EADDRINUSE` in logs | Something else is on port 3000: `Get-NetTCPConnection -LocalPort 3000` |
 | API stops when you sign out | Run `install-startup-task.ps1` (step 7), then `start.ps1` again |
 | `P1001: Can't reach database` | `Get-Service postgresql*`; check DATABASE_URL in `.env` |

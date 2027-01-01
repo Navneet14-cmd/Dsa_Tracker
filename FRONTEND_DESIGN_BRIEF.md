@@ -2,6 +2,8 @@
 
 This document provides a factual visual audit of the existing React Native mobile application. It documents the structure, components, state variations, typography, spacing, and styling in use to serve as a precise reference for UI design systems (e.g., Stitch).
 
+> **Out of date.** This describes the first, dark version of the app. The current cream/paper style is defined in `mobile/src/config/theme.ts` and `mobile/src/components/ui.tsx`.
+
 ---
 
 ## Login Screen

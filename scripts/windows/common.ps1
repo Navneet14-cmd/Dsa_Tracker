@@ -102,6 +102,37 @@ function Get-Pm2 {
     throw 'pm2 was not found. Install it with: npm install -g pm2'
 }
 
+# DATABASE_URL split into the pieces the Postgres tools want.
+function Get-DatabaseSettings {
+    $url = Get-EnvValue 'DATABASE_URL'
+    if (-not $url) { throw 'DATABASE_URL is not set in .env.' }
+    $uri = [System.Uri]$url
+    $login = $uri.UserInfo.Split(':', 2)
+    $password = ''
+    if ($login.Count -gt 1) { $password = [System.Uri]::UnescapeDataString($login[1]) }
+    $port = $uri.Port
+    if ($port -le 0) { $port = 5432 }
+    return @{
+        Server   = $uri.Host
+        Port     = $port
+        User     = [System.Uri]::UnescapeDataString($login[0])
+        Password = $password
+        Database = [System.Uri]::UnescapeDataString($uri.AbsolutePath.Trim('/'))
+    }
+}
+
+# Full path of a Postgres command-line tool. The installer doesn't add them to PATH; the newest
+# installed version is used because pg_dump must not be older than the server.
+function Get-PostgresTool([string]$Name) {
+    $root = Join-Path $env:ProgramFiles 'PostgreSQL'
+    $found = @(Get-ChildItem -Path (Join-Path $root "*\bin\$Name.exe") -ErrorAction SilentlyContinue |
+        Sort-Object { [double]($_.Directory.Parent.Name -replace '[^0-9.]', '') } -Descending)
+    if ($found.Count -gt 0) { return $found[0].FullName }
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    throw "$Name was not found. Install the Postgres tools: winget install --id PostgreSQL.PostgreSQL.16 -e"
+}
+
 function Test-PortOpen([int]$Port) {
     $client = New-Object System.Net.Sockets.TcpClient
     try {

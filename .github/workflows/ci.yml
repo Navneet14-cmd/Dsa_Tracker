@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dsa
+          POSTGRES_PASSWORD: dsa
+          POSTGRES_DB: dsatracker_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U dsa" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://dsa:dsa@localhost:5432/dsatracker_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Built server starts without any AI configured
+        env:
+          DATABASE_URL: postgresql://dsa:dsa@localhost:5432/dsatracker_test
+          JWT_SECRET: ci-only
+          NODE_ENV: production
+          SYNC_INTERVAL_MINUTES: 0
+        run: |
+          node dist/index.js & 
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://localhost:3000/health
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx expo install --check
+      - name: Bundle for Android
+        run: npx expo export --platform android
+
+  windows-scripts:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell # Windows PowerShell 5.1, what the laptop runs
+    steps:
+      - uses: actions/checkout@v7
+      - name: Parse every script
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\windows\lint.ps1
+      - name: Back up, rotate and restore a real database
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $service = Get-Service 'postgresql*' | Select-Object -First 1
+          Set-Service $service.Name -StartupType Manual
+          Start-Service $service.Name
+          $bin = $env:PGBIN
+          function Sql([string]$db, [string]$sql) { & "$bin\psql.exe" -h localhost -U postgres -d $db -v ON_ERROR_STOP=1 -tAc $sql; if ($LASTEXITCODE -ne 0) { throw "psql failed: $sql" } }
+          Sql 'postgres' "CREATE USER dsa WITH PASSWORD 'p@ss word'"
+          Sql 'postgres' 'CREATE DATABASE dsatracker OWNER dsa'
+          $owner = $env:PGPASSWORD
+          Get-ChildItem prisma\migrations -Directory | Sort-Object Name | ForEach-Object {
+            $env:PGPASSWORD = 'p@ss word'
+            & "$bin\psql.exe" -h localhost -U dsa -d dsatracker -v ON_ERROR_STOP=1 -q -f (Join-Path $_.FullName 'migration.sql')
+            if ($LASTEXITCODE -ne 0) { throw "migration $($_.Name) failed" }
+          }
+          $env:PGPASSWORD = $owner
+          Set-Content user.sql 'INSERT INTO "User"(id, email, "passwordHash") VALUES (''u1'', ''a@b.c'', ''x'')' -Encoding Ascii
+          & "$bin\psql.exe" -h localhost -U postgres -d dsatracker -v ON_ERROR_STOP=1 -f user.sql
+          if ($LASTEXITCODE -ne 0) { throw 'insert failed' }
+          Set-Content .env 'DATABASE_URL="postgresql://dsa:p%40ss%20word@localhost:5432/dsatracker?schema=public"' -Encoding Ascii
+          $dir = Join-Path $env:RUNNER_TEMP 'backups'
+          New-Item -ItemType Directory $dir | Out-Null
+          1..5 | ForEach-Object { Set-Content (Join-Path $dir "dsatracker-2026010$_-030000.dump") 'old' }
+          Set-Content (Join-Path $dir 'keep-me.dump') 'not ours'
+          .\scripts\windows\backup.ps1 -Directory $dir -Keep 3
+          $left = @(Get-ChildItem $dir -Filter 'dsatracker-*.dump' | Sort-Object Name -Descending)
+          if ($left.Count -ne 3) { throw "expected 3 backups, found $($left.Count)" }
+          if (-not (Test-Path (Join-Path $dir 'keep-me.dump'))) { throw 'rotation removed a file it did not make' }
+          # The restore steps from docs/WINDOWS_SETUP.md
+          Sql 'postgres' 'CREATE DATABASE dsatracker_restored OWNER dsa'
+          $env:PGPASSWORD = 'p@ss word'
+          & "$bin\pg_restore.exe" -U dsa -h localhost -d dsatracker_restored --no-owner --exit-on-error $left[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'restore failed' }
+          $count = & "$bin\psql.exe" -U dsa -h localhost -d dsatracker_restored -tAc 'SELECT count(*) FROM \"User\"'
+          if ("$count".Trim() -ne '1') { throw "restored database has $count users" }
+          Write-Host 'Backup, rotation and restore work.'

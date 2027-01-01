@@ -1,12 +1,21 @@
-# DSA Tracker — Spaced Repetition LeetCode Planner
+# DSA Tracker
 
-A React Native (Expo) app backed by an Express + TypeScript + Prisma (Postgres) API. Log the LeetCode problems you solve, review them on a spaced-repetition schedule, track goals and streaks, and get AI suggestions from built-in rules, a local model (Ollama) or Claude.
+One Android app for all your DSA progress: LeetCode, GitHub, the NeetCode 150 and takeUforward's Commit45 challenge, with spaced-repetition reviews. React Native (Expo) on the phone, Express + TypeScript + Prisma (Postgres) on your own machine.
 
-- **Mobile** (`mobile/`): React Native, Expo, TypeScript, Zustand, SecureStore, Axios.
-- **Backend** (`src/`): Node 20+, Express 4, Prisma 5, PostgreSQL, zod 4.
-- **AI**: pluggable via `AI_PROVIDER`: `rules` (default, no model), `ollama` (local, e.g. `qwen2.5:7b`) or `anthropic` (Claude Sonnet 5.5 / Haiku 5.5). Failures fall back to `rules`.
+- **Mobile** (`mobile/`): React Native, Expo SDK 58, TypeScript, Zustand, SecureStore, Axios.
+- **Backend** (`src/`): Node 20+, Express 4, Prisma 5, PostgreSQL, zod 4. Needs no AI.
 
-**Running it on a home server?** See [docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md) for an always-on Windows laptop with Postgres, Ollama, pm2, a boot task and Tailscale.
+| Source | How it gets in |
+|---|---|
+| LeetCode | Automatic, from your public profile: stats and your latest 20 accepted submissions, every 30 minutes or on demand |
+| GitHub | Automatic, from your public profile: commits, activity and repos |
+| NeetCode 150 | Status is worked out from your problem log; tick by hand or bulk-select past solves |
+| Solution repos | Automatic, from repos that NeetCode's GitHub Sync or [TUFHub](https://github.com/Arora-Sir/TUFHub) push to |
+| Commit45 | Paste the day's problems (takeUforward doesn't publish them), then tick them, or let a TUFHub repo tick them |
+
+**Install the app:** download the APK from [Releases](https://github.com/Navneet14-cmd/Dsa_Tracker/releases), then set your server's address on the login screen.
+
+**Running it on a home server?** See [docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md) for an always-on Windows laptop with Postgres, pm2, a boot task, daily backups and Tailscale.
 
 ---
 
@@ -38,6 +47,7 @@ Other scripts:
 
 | Command | What it does |
 |---|---|
+| `cd mobile && npm test` | Component tests that use every screen against a fake server |
 | `npm test` | Integration + unit tests (Vitest + supertest) against `TEST_DATABASE_URL` |
 | `npm run typecheck` | `tsc --noEmit` over server, seed and tests (strict) |
 | `npm run build` / `npm start` | Clean and compile `src/` to `dist/` / run the build |
@@ -67,6 +77,9 @@ Backend (`.env`, see `.env.example`):
 | `CORS_ORIGINS` | empty | Comma-separated browser origins, or `*`. Empty = any origin in dev, none in production. Native apps send no `Origin` and are never blocked |
 | `TRUST_PROXY` | `0` | Reverse-proxy hops to trust (affects client IP for rate limiting) |
 | `AUTH_RATE_LIMIT_MAX` / `AUTH_RATE_LIMIT_WINDOW_MS` | `20` / `900000` | Per IP, for register / login / change-password |
+| `SYNC_INTERVAL_MINUTES` | `30` | Minutes between automatic syncs; `0` = only on demand |
+| `GITHUB_TOKEN` | empty | Optional, read-only. Raises GitHub's limits. Server `.env` only |
+| `BACKUP_DIR` | empty | Windows: folder for daily backups |
 | `AI_PROVIDER` | `rules` | `rules`, `ollama` or `anthropic` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | |
 | `OLLAMA_MODEL` | `qwen2.5:7b` | `qwen2.5:3b` / `llama3.2:3b` on 8 GB RAM machines |
@@ -78,7 +91,7 @@ Backend (`.env`, see `.env.example`):
 | `AI_WEB_SEARCH_MAX_USES` | `3` | Web searches per Claude recommendation |
 | `AI_RATE_LIMIT_MAX` / `AI_RATE_LIMIT_WINDOW_MS` | `30` / `3600000` | Per user, across `/ai/*` |
 
-Mobile (`mobile/.env`): `EXPO_PUBLIC_API_URL`. If blank, the iOS simulator uses `http://localhost:3000` and the Android emulator `http://10.0.2.2:3000`. On a physical device use your computer's LAN IP, e.g. `http://192.168.1.45:3000`.
+Mobile (`mobile/.env`): `EXPO_PUBLIC_API_URL` sets the default server address when developing. The address can always be changed in the app (Settings > Server, or **Server** on the login screen).
 
 ---
 
@@ -213,6 +226,31 @@ curl -X POST localhost:3000/revisions/<id>/complete -H "authorization: Bearer $T
   -H 'content-type: application/json' -d '{"rating":"hard"}'
 ```
 
+### Tracker
+
+Synced and hand-ticked solves leave `timeTakenMins`, `confidence` and `solvedAlone` as `null` ("needs details"), and averages skip them. Past solves have `dateSolved: null` and stay off the streak and heatmap. The same problem solved on the same calendar day is one solve, whichever sources report it; on a later day it's a re-attempt.
+
+| Method & path | Body | Response |
+|---|---|---|
+| `GET /home` | — | Everything on the home screen, plus the dates reminders are planned from |
+| `GET /settings` · `PATCH /settings` | `{ leetcodeUsername?, githubUsername?, timeZone? }` | `{ settings, repos, sync }` |
+| `POST /settings/repos` · `DELETE /settings/repos/:id` | `{ repo }` (owner/name or link) | `{ repo }` |
+| `POST /sync` | `{ sources?: ["leetcode", "github", "repos"] }` | `{ results: [{ source, ok, error, added, reattempts }] }` |
+| `GET /sync/leetcode` · `GET /sync/github` | — | `{ username, data, lastSuccessAt, lastError }` |
+| `GET /lists/neetcode-150` | — | `{ summary, topics, nextUp, problems: [{ status, ... }] }` |
+| `POST /lists/:slug/problems/:id/solve` | — | `{ outcome: "created" \| "attempt" \| "already" }` |
+| `POST /lists/:slug/bulk-solved` | `{ ids }` | `{ added, alreadyLogged }` |
+| `GET /commit45` | — | `{ summary: { day, points, streak, missed, ... }, days }` |
+| `POST /commit45/parse` | `{ text }` | `{ problems: [{ title, url, match }] }` (preview) |
+| `PUT /commit45/days/:day` | `{ problems: [{ title, url?, catalogProblemId? }] }` | same as `GET /commit45` |
+| `PATCH /commit45/problems/:id` | `{ solved, solvedOn? }` | same as `GET /commit45` |
+| `GET /dashboard/today` | `?tz=` | `{ data: { solved, newProblems, reattempts } }` |
+| `PATCH /problems/:id/attempts/:attemptId` | `{ timeTakenMins?, confidence?, solvedAlone?, notes? }` | `{ attempt }` |
+
+List statuses: `not_started`; `needs_revision` (a review is due, or confidence is 1-2); `mastered` (the last review graduated); otherwise `solved`.
+
+**NeetCode 150 source.** `src/data/neetcode-150.json` was taken from the problem data neetcode.io ships to every visitor and checked against LeetCode's API on 2 Jan 2027. NeetCode now files *Generate Parentheses* under Backtracking, so Stack has 6 problems and Backtracking 10.
+
 ### Goals
 
 - `POST /goals` `{ topicId, targetCount }` → `{ goal }` (creates or updates the goal for that topic)
@@ -250,9 +288,9 @@ The current streak stays alive until the end of today (a streak through yesterda
 
 Both endpoints keep their original fields; everything else was added on top.
 
-### AI
+### AI (optional, not used by the app)
 
-The provider is chosen by `AI_PROVIDER`. Every response includes `source: "rules" | "ollama" | "anthropic"`, the provider that actually answered. If the configured provider fails, times out or returns nothing usable, the request is answered by `rules` and the response also carries `fallbackFrom` and `fallbackReason` (e.g. `AI_UNAVAILABLE`, `AI_TIMEOUT`). The generation endpoints are rate-limited per user (`AI_RATE_LIMIT_MAX`); `/ai/status` isn't.
+The server works without any of this. The provider is chosen by `AI_PROVIDER`. Every response includes `source: "rules" | "ollama" | "anthropic"`, the provider that actually answered. If the configured provider fails, times out or returns nothing usable, the request is answered by `rules` and the response also carries `fallbackFrom` and `fallbackReason` (e.g. `AI_UNAVAILABLE`, `AI_TIMEOUT`). The generation endpoints are rate-limited per user (`AI_RATE_LIMIT_MAX`); `/ai/status` isn't.
 
 | Method & path | Body | Response |
 |---|---|---|
@@ -274,7 +312,20 @@ Problems you've already logged are always filtered out on the server (`filteredO
 
 ---
 
+## Releasing the app
+
+Pushing a version tag builds, signs and publishes an APK (`.github/workflows/release-apk.yml`):
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+Every release is signed with the same key, held only in the repository's Actions secrets, so new APKs install over old ones. GitHub can't show a secret again: if the secrets are deleted, updates need a new key and a reinstall.
+
+---
+
 ## Data model notes
 
 - Topics and patterns are seeded by `prisma/seed.ts`, which only upserts and never deletes, so it can't wipe users' tags or goals. Renaming an entry there adds a new row; rename existing rows with a migration.
 - Migrations live in `prisma/migrations`. `20261110…_revision_rating_and_indexes` adds `Revision.rating`, `Revision.createdAt` and lookup indexes. It's additive, so it's safe on existing data. `20261110112237_problem_attempts` adds the `ProblemAttempt` table (also additive).
+- `20270102000000_all_in_one_tracker` adds the lists, sync, solution repo and Commit45 tables, and lets solve details be empty. It keeps all existing rows.

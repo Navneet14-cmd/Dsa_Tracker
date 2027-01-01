@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Health check for the Windows server. Prints PASS/FAIL for each step, in order:
-  Node, Postgres connection, migrations, pm2 process, /health.
+  Node, Postgres connection, migrations, pm2 process, /health, recent backup.
   Exits with the number of failed checks (0 = all good).
 #>
 . "$PSScriptRoot\common.ps1"
@@ -106,6 +106,17 @@ try {
     Write-Result '/health' ($health.status -eq 'ok') "status $($health.status), database $($health.database)"
 } catch {
     Write-Result '/health' $false "http://localhost:$port/health not reachable: $($_.Exception.Message)"
+}
+
+# 6. Recent backup
+$backupDir = Get-EnvValue 'BACKUP_DIR'
+if (-not $backupDir) { $backupDir = Join-Path $env:USERPROFILE 'DSA-Tracker-Backups' }
+$newest = @(Get-ChildItem -Path (Join-Path $backupDir 'dsatracker-*.dump') -ErrorAction SilentlyContinue | Sort-Object Name -Descending) | Select-Object -First 1
+if (-not $newest) {
+    Write-Result 'Database backup' $false 'no backup yet (run .\scripts\windows\backup.ps1)'
+} else {
+    $age = [math]::Round(((Get-Date) - $newest.LastWriteTime).TotalHours)
+    Write-Result 'Database backup' ($age -le 50) "$($newest.Name), $age hours old"
 }
 
 Write-Host ''

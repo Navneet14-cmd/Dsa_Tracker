@@ -1,8 +1,11 @@
 <#
 .SYNOPSIS
-  Registers the "DSA Tracker API" Task Scheduler task, which starts the API at system startup,
-  before anyone logs in (boot.ps1: waits for Postgres, then pm2 resurrect).
-  Run from an elevated (Administrator) PowerShell. Re-running replaces the task.
+  Registers two Task Scheduler tasks:
+    "DSA Tracker API"     starts the API at system startup, before anyone logs in
+                          (boot.ps1: waits for Postgres, then pm2 resurrect)
+    "DSA Tracker Backup"  backs up the database every day at 03:00, or as soon as the laptop
+                          is next on (backup.ps1)
+  Run from an elevated (Administrator) PowerShell. Re-running replaces both tasks.
 
 .DESCRIPTION
   Runs as the current user with S4U logon ("run whether the user is logged on or not", no stored
@@ -54,6 +57,14 @@ $action = New-PowerShellAction (Join-Path $PSScriptRoot 'boot.ps1') ''
 Register-ScheduledTask -TaskName $apiTask -Action $action -Trigger $trigger -Principal $principal `
     -Settings (New-BootSettings) -Description 'Starts the DSA Tracker API (pm2 resurrect) at boot.' -Force | Out-Null
 Write-Host "Registered '$apiTask' (at startup + 45s, runs as $user)." -ForegroundColor Green
+
+# --- Daily backup -----------------------------------------------------------
+$backupTask = 'DSA Tracker Backup'
+$trigger = New-ScheduledTaskTrigger -Daily -At '03:00'
+$action = New-PowerShellAction (Join-Path $PSScriptRoot 'backup.ps1') ''
+Register-ScheduledTask -TaskName $backupTask -Action $action -Trigger $trigger -Principal $principal `
+    -Settings (New-BootSettings) -Description 'Daily Postgres backup for the DSA Tracker, keeping the newest 14.' -Force | Out-Null
+Write-Host "Registered '$backupTask' (daily at 03:00)." -ForegroundColor Green
 
 Write-Host ''
 Write-Host 'Test without rebooting:'
