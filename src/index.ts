@@ -1,5 +1,6 @@
 import os from 'os';
-import { createApp } from './app';
+import { createApp, createDefaultSync } from './app';
+import { startSyncSchedule } from './services/sync';
 import { config } from './lib/config';
 import { prisma } from './lib/prisma';
 
@@ -18,7 +19,9 @@ function lanAddresses(): { address: string; label: string }[] {
   return out;
 }
 
-const app = createApp();
+const sync = createDefaultSync();
+const app = createApp({ sync });
+const stopSync = startSyncSchedule(sync, config.SYNC_INTERVAL_MINUTES);
 
 const server = app.listen(config.PORT, config.HOST, () => {
   const ai =
@@ -48,6 +51,7 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 
 const shutdown = (signal: string) => {
   console.log(`${signal} received, shutting down...`);
+  stopSync();
   server.close(() => {
     prisma.$disconnect().finally(() => process.exit(0));
   });
